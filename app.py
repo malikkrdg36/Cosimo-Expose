@@ -143,16 +143,16 @@ from pptx.oxml.ns import qn
 from openai import OpenAI
 
 # ============================================================
-# ✅ LOCALHOST UI — CLEAN (nur Deutsch)
+# ✅ LOCALHOST UI — CLEAN (nur Deutsch) — schöner + kompakter
 # ============================================================
-UI_BG = "#EFEFEF"
+UI_BG = "#F2F2F2"
 UI_CARD = "#FFFFFF"
 UI_CARD_2 = "#F7F7F7"
 UI_LINE = "rgba(0,0,0,0.08)"
 UI_TEXT = "#111111"
-UI_MUTED = "rgba(0,0,0,0.55)"
+UI_MUTED = "rgba(0,0,0,0.58)"
 UI_ACC = "#E00518"
-UI_HEAD = "#E6E6E6"  # Titelbereich 1 Nummer dunkler
+UI_HEAD = "#E7E7E7"  # Titelbereich 1 Nummer dunkler
 
 st.markdown(
     f"""
@@ -167,10 +167,14 @@ st.markdown(
         background: {UI_BG};
         color: {UI_TEXT};
       }}
+
+      /* Weniger Außenabstand => mehr Platz */
       .block-container {{
-        padding-top: 1.0rem !important;
-        padding-bottom: 2.0rem !important;
-        max-width: 1040px !important;
+        padding-top: 0.85rem !important;
+        padding-bottom: 1.60rem !important;
+        padding-left: 0.85rem !important;
+        padding-right: 0.85rem !important;
+        max-width: 1180px !important;
       }}
 
       .cos-shell {{
@@ -202,7 +206,7 @@ st.markdown(
         padding: 10px 12px;
         border-radius: 999px;
         border: 1px solid {UI_LINE};
-        background: rgba(255,255,255,0.90);
+        background: rgba(255,255,255,0.92);
         color: {UI_TEXT};
         font-weight: 850;
         user-select:none;
@@ -710,8 +714,14 @@ def overlay_markers_on_static_map(
     center_lng: float,
     zoom: int,
     pois: List[Dict],
+    show_poi_badges: bool = True,
     project_color=(224, 5, 24, 255),
 ) -> BytesIO:
+    """
+    ✅ Zielscheibe (Standort) wird IMMER gezeichnet.
+    ✅ Distanzpunkte/Nummern nur, wenn show_poi_badges=True.
+    ✅ Nummern besser sichtbar (größer + leichter Kontrast).
+    """
     base_img_bytes.seek(0)
     img = PILImage.open(base_img_bytes).convert("RGBA")
     W, H = img.size
@@ -725,37 +735,72 @@ def overlay_markers_on_static_map(
 
     draw = ImageDraw.Draw(img)
     try:
-        font = ImageFont.truetype("Arial.ttf", 40)
+        font = ImageFont.truetype("Arial.ttf", 48)
     except Exception:
         font = ImageFont.load_default()
 
     RED = project_color
 
+    # Standort (Zielscheibe) — immer
     px, py = world_to_img(center_lat, center_lng)
-    r_outer = 28
+    r_outer = 30
     r_inner = 10
-    draw.ellipse((px - (r_outer + 10), py - (r_outer + 10), px + (r_outer + 10), py + (r_outer + 10)), fill=(255, 255, 255, 210))
-    draw.ellipse((px - r_outer, py - r_outer, px + r_outer, py + r_outer), outline=RED, width=8)
+    draw.ellipse((px - (r_outer + 12), py - (r_outer + 12), px + (r_outer + 12), py + (r_outer + 12)), fill=(255, 255, 255, 215))
+    draw.ellipse((px - r_outer, py - r_outer, px + r_outer, py + r_outer), outline=RED, width=9)
     draw.ellipse((px - r_inner, py - r_inner, px + r_inner, py + r_inner), fill=RED)
 
-    badge_r = 24
-    for i, p in enumerate(pois[:6], start=1):
+    if not show_poi_badges:
+        out = BytesIO()
+        img.save(out, format="PNG")
+        out.seek(0)
+        return out
+
+    # POI-Badges (1–6)
+    badge_r = 30
+    for i, p in enumerate((pois or [])[:6], start=1):
         plat, plng = p.get("lat"), p.get("lng")
         if plat is None or plng is None:
             continue
         x, y = world_to_img(plat, plng)
-        draw.ellipse((x - (badge_r + 9), y - (badge_r + 9), x + (badge_r + 9), y + (badge_r + 9)), fill=(255, 255, 255, 235))
+
+        # weißer Halo
+        draw.ellipse((x - (badge_r + 10), y - (badge_r + 10), x + (badge_r + 10), y + (badge_r + 10)), fill=(255, 255, 255, 235))
+        # roter Kreis
         draw.ellipse((x - badge_r, y - badge_r, x + badge_r, y + badge_r), fill=RED)
 
         txt = str(i)
         bbox = draw.textbbox((0, 0), txt, font=font)
         tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+        # Mini-Schatten für bessere Lesbarkeit
+        draw.text((x - tw / 2 + 2, y - th / 2 + 2), txt, fill=(0, 0, 0, 110), font=font)
         draw.text((x - tw / 2, y - th / 2), txt, fill=(255, 255, 255, 255), font=font)
 
     out = BytesIO()
     img.save(out, format="PNG")
     out.seek(0)
     return out
+
+def try_build_map_with_fallback(lat: float, lng: float, zoom: int, pois: List[Dict], show_distances: bool) -> BytesIO:
+    """
+    ✅ Wenn show_distances=False: trotzdem Zielscheibe (Standort) anzeigen.
+    """
+    try:
+        base = gmaps_static_image(center=f"{lat},{lng}", zoom=zoom, maptype="hybrid")
+        return overlay_markers_on_static_map(
+            base, lat, lng, zoom, pois,
+            show_poi_badges=bool(show_distances),
+            project_color=(224, 5, 24, 255),
+        )
+    except Exception as e:
+        msg = str(e)
+        if "403" in msg:
+            msg = "Google Maps: 403 (Billing/Restriktionen/Key)"
+        elif "400" in msg:
+            msg = "Google Maps: 400 (Parameter/Size/Zoom)"
+        else:
+            msg = f"Karte aktuell nicht verfügbar. ({msg})"
+        return _make_map_placeholder_png(msg, w=1280, h=720)
 
 # ============================================================
 # PPTX PRIMITIVES
@@ -1126,7 +1171,8 @@ with nav[3]:
 st.markdown("<hr/>", unsafe_allow_html=True)
 
 # ============================================================
-# Step 1 — Adresse & Basis + Karten-Zoom (Makro/Mikro)
+# Step 1 — Adresse & Basis + Karten-Zoom + Marker-Schalter (Makro/Mikro)
+# ✅ Kartenbild direkt unter Zoom anzeigen
 # ============================================================
 def ss_init(key, value):
     if key not in st.session_state:
@@ -1141,8 +1187,11 @@ ss_init("projektart", "Neubau Hotel und Apartments")
 ss_init("show_house_on", ["Deckblatt", "Eckdaten", "Makro", "Mikro", "Flurkarte", "Visualisierungen", "Grundriss"])
 
 # ✅ Zoom steuerbar (Makro standard: 3 Stufen weiter weg)
-ss_init("macro_zoom", 9)   # vorher 12 -> 9
-ss_init("micro_zoom", 17)  # Nah
+ss_init("macro_zoom", 9)
+ss_init("micro_zoom", 17)
+
+# ✅ Toggle: Distanzen auf Karte (Makro + Mikro)
+ss_init("macro_show_markers", True)
 ss_init("micro_show_markers", True)
 
 if st.session_state.step == 1:
@@ -1174,7 +1223,7 @@ if st.session_state.step == 1:
 
     st.markdown("<hr/>", unsafe_allow_html=True)
     st.markdown("<div class='h2'>Karten-Einstellung</div>", unsafe_allow_html=True)
-    st.markdown("<div class='small-muted'>Du kannst hier einstellen, wie weit das Kartenbild „herauszoomt“. Die Vorschau siehst du in Schritt 3.</div>", unsafe_allow_html=True)
+    st.markdown("<div class='small-muted'>Zoom + optional Distanzpunkte. Zielscheibe (Standort) wird immer angezeigt.</div>", unsafe_allow_html=True)
 
     z1, z2 = st.columns([1, 1], gap="large")
     with z1:
@@ -1182,7 +1231,33 @@ if st.session_state.step == 1:
     with z2:
         st.session_state.micro_zoom = st.slider("Mikrolage: Zoom (näher dran = größere Zahl)", min_value=14, max_value=20, value=int(st.session_state.micro_zoom))
 
-    st.session_state.micro_show_markers = st.checkbox("Mikrolage: Distanzen markieren", value=bool(st.session_state.micro_show_markers))
+    c1, c2 = st.columns([1, 1], gap="large")
+    with c1:
+        st.session_state.macro_show_markers = st.checkbox("Makrolage: Distanzen anzeigen (1–6)", value=bool(st.session_state.macro_show_markers))
+    with c2:
+        st.session_state.micro_show_markers = st.checkbox("Mikrolage: Distanzen anzeigen (1–6)", value=bool(st.session_state.micro_show_markers))
+
+    # ✅ Karte direkt unter Zoom anzeigen (nicht in Schritt 3)
+    st.markdown("<hr/>", unsafe_allow_html=True)
+    st.markdown("<div class='h2'>Karten-Vorschau</div>", unsafe_allow_html=True)
+    st.markdown("<div class='small-muted'>Vorschau entspricht der PowerPoint (Hybrid-Karte).</div>", unsafe_allow_html=True)
+
+    try:
+        lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_name, st.session_state.house_no, st.session_state.city))
+        macro_pois = pick_pois_for_macro(lat, lng)
+        micro_pois = pick_pois_for_micro(lat, lng)
+
+        pL, pR = st.columns([1, 1], gap="large")
+        with pL:
+            st.markdown("<div class='small-muted'><b>Makrolage</b></div>", unsafe_allow_html=True)
+            m = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.macro_zoom), pois=macro_pois, show_distances=bool(st.session_state.macro_show_markers))
+            st.image(m, use_container_width=True)
+        with pR:
+            st.markdown("<div class='small-muted'><b>Mikrolage</b></div>", unsafe_allow_html=True)
+            mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
+            st.image(mi, use_container_width=True)
+    except Exception as e:
+        st.error(f"Karten-Vorschau nicht möglich: {e}")
 
     st.markdown("<div class='small-muted'>Wenn fertig: klicke oben auf <b>2) Tabelle</b>.</div>", unsafe_allow_html=True)
 
@@ -1382,19 +1457,8 @@ if st.session_state.step == 2:
     st.markdown("<div class='small-muted' style='margin-top:10px;'>Wenn fertig: klicke oben auf <b>3) Bilder</b>.</div>", unsafe_allow_html=True)
 
 # ============================================================
-# Step 3 — Uploads + Karten-Preview (Makro/Mikro)
+# Step 3 — Uploads (✅ keine Bildvorschau, nur Dateinamen)
 # ============================================================
-def thumbs_row(files, cols=6, label: str = ""):
-    files = [f for f in (files or []) if f]
-    if not files:
-        return
-    if label:
-        st.markdown(f"<div class='small-muted' style='margin-top:8px;'>{label}</div>", unsafe_allow_html=True)
-    grid = st.columns(cols, gap="small")
-    for i, f in enumerate(files):
-        with grid[i % cols]:
-            st.image(f, use_container_width=True)
-
 def uniq_by_content(upload_list):
     seen = set()
     out = []
@@ -1409,21 +1473,13 @@ def uniq_by_content(upload_list):
         out.append(u)
     return out
 
-def try_build_map_with_fallback(lat: float, lng: float, zoom: int, pois: List[Dict], do_markers: bool) -> BytesIO:
-    try:
-        base = gmaps_static_image(center=f"{lat},{lng}", zoom=zoom, maptype="hybrid")
-        if do_markers:
-            return overlay_markers_on_static_map(base, lat, lng, zoom, pois, project_color=(224, 5, 24, 255))
-        return base
-    except Exception as e:
-        msg = str(e)
-        if "403" in msg:
-            msg = "Google Maps: 403 (Billing/Restriktionen/Key)"
-        elif "400" in msg:
-            msg = "Google Maps: 400 (Parameter/Size/Zoom)"
-        else:
-            msg = f"Karte aktuell nicht verfügbar. ({msg})"
-        return _make_map_placeholder_png(msg, w=1280, h=720)
+def show_filenames(files, title: str):
+    files = [f for f in (files or []) if f]
+    if not files:
+        st.markdown(f"<div class='small-muted'>{title}: —</div>", unsafe_allow_html=True)
+        return
+    names = [getattr(f, "name", "Datei") for f in files]
+    st.markdown(f"<div class='small-muted'><b>{title}:</b> " + " · ".join([f"{n}" for n in names]) + "</div>", unsafe_allow_html=True)
 
 ss_init("deckbild", None)
 ss_init("visu_imgs", [])
@@ -1433,25 +1489,22 @@ ss_init("floorplans", [])
 
 if st.session_state.step == 3:
     st.markdown("<div class='h2'>3) Bilder Upload</div>", unsafe_allow_html=True)
+    st.markdown("<div class='small-muted'>Uploads werden nicht als Vorschau angezeigt – nur Dateinamen (sauberer Workflow).</div>", unsafe_allow_html=True)
 
     upA, upB = st.columns([1.05, 1.0], gap="large")
     with upA:
         deckbild = st.file_uploader("Deckblatt-Bild", ["png", "jpg", "jpeg"], key="deck")
-        if deckbild:
-            thumbs_row([deckbild], cols=6, label="Deckblatt (Upload)")
-
         visu_imgs = st.file_uploader(
             "Visualisierungen (mehrere) – automatische Verteilung",
             ["png", "jpg", "jpeg"],
             accept_multiple_files=True,
             key="visus",
         )
-        if visu_imgs:
-            thumbs_row(visu_imgs, cols=6, label="Visualisierungen (Upload)")
-
         flurkarte = st.file_uploader("Flurkarte (optional)", ["png", "jpg", "jpeg"], key="flur")
-        if flurkarte:
-            thumbs_row([flurkarte], cols=6, label="Flurkarte (Upload)")
+
+        show_filenames([deckbild] if deckbild else [], "Deckblatt")
+        show_filenames(visu_imgs or [], "Visualisierungen")
+        show_filenames([flurkarte] if flurkarte else [], "Flurkarte")
 
     with upB:
         bauten_imgs = st.file_uploader(
@@ -1460,44 +1513,20 @@ if st.session_state.step == 3:
             accept_multiple_files=True,
             key="bau",
         )
-        if bauten_imgs:
-            thumbs_row(bauten_imgs, cols=6, label="Bautenstand (Upload)")
-
         floorplans = st.file_uploader(
             "Grundrisse (mehrere) – pro Folie 1",
             ["png", "jpg", "jpeg"],
             accept_multiple_files=True,
             key="fp",
         )
-        if floorplans:
-            thumbs_row(floorplans, cols=6, label="Grundrisse (Upload)")
+        show_filenames(bauten_imgs or [], "Bautenstand")
+        show_filenames(floorplans or [], "Grundrisse")
 
     st.session_state.deckbild = deckbild
     st.session_state.visu_imgs = visu_imgs or []
     st.session_state.flurkarte = flurkarte
     st.session_state.bauten_imgs = bauten_imgs or []
     st.session_state.floorplans = floorplans or []
-
-    st.markdown("<hr/>", unsafe_allow_html=True)
-    st.markdown("<div class='h2'>Karten-Preview (Makro / Mikro)</div>", unsafe_allow_html=True)
-    st.markdown("<div class='small-muted'>So sieht es in der PowerPoint aus – abhängig von deinem Zoom aus Schritt 1.</div>", unsafe_allow_html=True)
-
-    try:
-        lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_name, st.session_state.house_no, st.session_state.city))
-        macro_pois = pick_pois_for_macro(lat, lng)
-        micro_pois = pick_pois_for_micro(lat, lng)
-
-        pL, pR = st.columns([1, 1], gap="large")
-        with pL:
-            st.markdown("<div class='small-muted'><b>Makrolage</b></div>", unsafe_allow_html=True)
-            m = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.macro_zoom), pois=macro_pois, do_markers=True)
-            st.image(m, use_container_width=True)
-        with pR:
-            st.markdown("<div class='small-muted'><b>Mikrolage</b></div>", unsafe_allow_html=True)
-            mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, do_markers=bool(st.session_state.micro_show_markers))
-            st.image(mi, use_container_width=True)
-    except Exception as e:
-        st.error(f"Karten-Preview nicht möglich: {e}")
 
     st.markdown("<div class='small-muted' style='margin-top:10px;'>Wenn fertig: klicke oben auf <b>4) Export</b>.</div>", unsafe_allow_html=True)
 
@@ -1594,32 +1623,24 @@ def build_pptx() -> Tuple[BytesIO, str]:
     nowb = datetime.now(ZoneInfo("Europe/Berlin"))
     stand_val = nowb.strftime("%d.%m.%Y")
 
-    # Layout constants
+    # ✅ Weniger Seitenabstand (mehr Platz)
     TOP_H = 1.05
-    CONTENT_X = 0.70
-    RIGHT_MARGIN = 0.70
+    CONTENT_X = 0.45
+    RIGHT_MARGIN = 0.45
     CONTENT_W = W - CONTENT_X - RIGHT_MARGIN
 
-    # ✅ Header: KEIN linker roter Strich mehr
-    # ✅ Stattdessen: dünne rote Linie über die komplette Breite
     def header2(slide, title_txt: str, subtitle_txt: str = ""):
         set_bg(slide, BG)
-
-        # Titelbereich 1 Nummer dunkler
         rect(slide, 0, 0, W, TOP_H, fill=HEADBG, line=LINEC, lw=1)
-
-        # Dünner roter Strich links->rechts
         rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
 
-        # Titel etwas schmaler, damit Content mehr Luft hat
-        add_textbox(slide, CONTENT_X, 0.18, 8.75, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
+        add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
         if subtitle_txt:
-            add_textbox(slide, CONTENT_X, 0.70, 8.75, 0.30, subtitle_txt, size=11.0, color=GREY)
+            add_textbox(slide, CONTENT_X, 0.70, 9.10, 0.30, subtitle_txt, size=11.0, color=GREY)
 
-        add_logo(slide, logo_png, slide_w=W, x_override=W - 0.55 - 2.00, y_override=0.22, w_override=2.00, h_override=0.70)
+        add_logo(slide, logo_png, slide_w=W, x_override=W - RIGHT_MARGIN - 2.00, y_override=0.22, w_override=2.00, h_override=0.70)
 
     def header_last(slide, title_txt: str, subtitle_txt: str = ""):
-        # identisch, eigener Name
         header2(slide, title_txt, subtitle_txt)
 
     def kpi_row_1x4(slide, tiles: List[Tuple[str, str]], x0, y0, w, h):
@@ -1633,12 +1654,17 @@ def build_pptx() -> Tuple[BytesIO, str]:
             add_textbox(slide, x + 0.18, y0 + 0.14, cell_w - 0.30, 0.30, label, size=10.6, color=GREY, bold=True, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE)
             add_3d_value(slide, x + 0.18, y0 + 0.42, cell_w - 0.30, h - 0.55, value, size=24, main=TEXT, shadow=RGBColor(220, 220, 220), dx=0.02, dy=0.02, bold=False, align=PP_ALIGN.LEFT)
 
-    def company_businesscard_overlay(slide, x, y, w, h, lines: List[str]):
+    def company_businesscard_overlay(slide, x, y, w, h, lines: List[str], show_title: bool = True):
         card = rect(slide, x, y, w, h, fill=TILE, line=LINEC, lw=1)
         _set_shape_fill_transparency(card, alpha=0.12)
         rect(slide, x, y, 0.08, h, fill=ACC, line=ACC, lw=0)
-        add_textbox(slide, x + 0.16, y + 0.14, w - 0.26, 0.28, "Unternehmen", size=11.0, bold=True, color=TEXT)
-        add_text_autofit(slide, x + 0.16, y + 0.44, w - 0.26, h - 0.56, "\n".join(lines), start_size=11.0, min_size=8.2, color=TEXT, align=PP_ALIGN.LEFT)
+
+        # ✅ Slide 1 rechts: "Unternehmen" soll NICHT stehen
+        if show_title:
+            add_textbox(slide, x + 0.16, y + 0.14, w - 0.26, 0.28, "Unternehmen", size=11.0, bold=True, color=TEXT)
+            add_text_autofit(slide, x + 0.16, y + 0.44, w - 0.26, h - 0.56, "\n".join(lines), start_size=11.0, min_size=8.2, color=TEXT, align=PP_ALIGN.LEFT)
+        else:
+            add_text_autofit(slide, x + 0.16, y + 0.14, w - 0.26, h - 0.26, "\n".join(lines), start_size=11.0, min_size=8.2, color=TEXT, align=PP_ALIGN.LEFT)
 
     # buffers from session
     deckbild = st.session_state.get("deckbild", None)
@@ -1698,11 +1724,14 @@ def build_pptx() -> Tuple[BytesIO, str]:
         s1,
         CONTENT_X + CONTENT_W - 3.55, 1.35,
         3.55, 2.25,
-        build_company_lines_for_businesscard(managing_director)
+        build_company_lines_for_businesscard(managing_director),
+        show_title=False,  # ✅ "Unternehmen" NICHT anzeigen
     )
 
     # ========================================================
     # Slide 2 — Vorhabensbeschreibung / Eckdaten
+    # ✅ KPIs: keine durchgängige Hintergrundbox
+    # ✅ Vorhabensbeschreibung: KEIN roter Seitenstreifen
     # ========================================================
     s2 = prs.slides.add_slide(prs.slide_layouts[6])
     header2(
@@ -1721,7 +1750,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     full_w = CONTENT_W
 
     kpi_h = 1.28
-    rect(s2, full_x, TOP_Y, full_w, kpi_h, fill=SOFT, line=LINEC, lw=1)
+    # ✅ keine SOFT-Box über die ganze KPI-Reihe
 
     kpi_row_1x4(
         s2,
@@ -1745,14 +1774,13 @@ def build_pptx() -> Tuple[BytesIO, str]:
     rect(s2, left_x, below_y, left_w, below_h, fill=SOFT, line=LINEC, lw=1)
     rect(s2, right_x, below_y, right_w, below_h, fill=SOFT, line=LINEC, lw=1)
 
-    # Left top: Beschreibung (ohne englisch)
+    # Left top: Beschreibung (✅ ohne roten Seitenstreifen)
     desc_h = 1.55
     desc_x = left_x + PAD
     desc_y = below_y + PAD
     desc_w = left_w - 2 * PAD
 
     rect(s2, desc_x, desc_y, desc_w, desc_h, fill=TILE, line=LINEC, lw=1)
-    rect(s2, desc_x, desc_y, 0.08, desc_h, fill=ACC, line=ACC, lw=0)
 
     add_textbox(s2, desc_x + 0.16, desc_y + 0.12, desc_w - 0.26, 0.28,
                 "Vorhabensbeschreibung", size=11.2, bold=True, color=TEXT, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE)
@@ -1771,7 +1799,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
         desc_text, start_size=9.6, min_size=7.8, color=TEXT, align=PP_ALIGN.JUSTIFY, v_anchor=MSO_ANCHOR.TOP
     )
 
-    # Left bottom: Table (Headerfarbe #9e9d9e)
+    # Left bottom: Table
     rows, foot, _tot = build_table_rows_full_ui()
 
     table_x = left_x + PAD
@@ -1795,7 +1823,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
                     " · ".join(foot),
                     size=9.0, color=GREY, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE, pad=6)
 
-    # Right: Bilder (ohne Überschrift über dem Bild)
+    # Right: Bilder (ohne Überschrift)
     img_pad = PAD
     inner_rx = right_x + img_pad
     inner_ry = below_y + img_pad
@@ -1814,13 +1842,15 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
     # ========================================================
-    # Slide 3/4 — Makro / Mikro (Makro-Zoom frei wählbar, Mikro nur 1 Bild)
+    # Slide 3/4 — Makro / Mikro
+    # ✅ Localhost Toggle: Distanzpunkte an/aus (Makro+Mikro)
+    # ✅ Zielscheibe immer sichtbar
     # ========================================================
     lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_name, st.session_state.house_no, st.session_state.city))
     macro_pois = pick_pois_for_macro(lat, lng)
     micro_pois = pick_pois_for_micro(lat, lng)
 
-    def info_left_map_right(slide, title_txt, sub_txt, zoom, pois, prompt_txt, do_markers=True):
+    def info_left_map_right(slide, title_txt, sub_txt, zoom, pois, prompt_txt, show_distances=True):
         header2(slide, title_txt, sub_txt)
 
         left_w = 5.85
@@ -1849,7 +1879,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
                     size=8.6, color=GREY, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE, pad=6)
 
         rect(slide, right_x, 1.35, right_w, 5.90, fill=SOFT, line=LINEC, lw=1)
-        mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, do_markers=do_markers)
+        mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, show_distances=bool(show_distances))
         add_picture(slide, mp, right_x + 0.10, 1.45, right_w - 0.20, 5.70)
 
     # Makro
@@ -1866,10 +1896,10 @@ def build_pptx() -> Tuple[BytesIO, str]:
         zoom=int(st.session_state.macro_zoom),
         pois=macro_pois,
         prompt_txt=macro_prompt,
-        do_markers=True
+        show_distances=bool(st.session_state.macro_show_markers),
     )
 
-    # Mikro (nur 1 Bild, einstellbar; Marker optional)
+    # Mikro
     s4 = prs.slides.add_slide(prs.slide_layouts[6])
     micro_prompt = (
         f"Erstelle einen bankentauglichen Zusatztext zur Mikrolage (120–170 Wörter) "
@@ -1883,7 +1913,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
         zoom=int(st.session_state.micro_zoom),
         pois=micro_pois,
         prompt_txt=micro_prompt,
-        do_markers=bool(st.session_state.micro_show_markers)
+        show_distances=bool(st.session_state.micro_show_markers),
     )
 
     # ========================================================
@@ -1914,7 +1944,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
             n = len(batch)
             x0, y0 = CONTENT_X + 0.10, 1.45
             area_w, area_h = CONTENT_W - 0.20, 5.70
-            gapg = 0.20  # etwas mehr Luft
+            gapg = 0.20
 
             if n <= 3:
                 cols, rowsN = n, 1
@@ -1942,7 +1972,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 pic = image_fill_box_no_round(batch[i], 2800, 1600)
                 add_picture(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
-    # ✅ Visualisierung: Deckblatt als Hero, Rest mit mehr Luft, keine Verzehrung
+    # ✅ Visualisierung: Deckblatt-Hero NICHT komplett von links nach rechts
     def gallery_visuals_hero(title_txt: str, deck: Optional[BytesIO], uploads: List):
         vis = []
         if deck:
@@ -1955,7 +1985,6 @@ def build_pptx() -> Tuple[BytesIO, str]:
         if not vis:
             return
 
-        # First slide: Hero + Grid
         s = prs.slides.add_slide(prs.slide_layouts[6])
         header2(s, title_txt, f"{st.session_state.city} · {st.session_state.projektart}")
         rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
@@ -1965,9 +1994,13 @@ def build_pptx() -> Tuple[BytesIO, str]:
         hero_h = 3.35
         gapg = 0.20
 
+        # ✅ Hero etwas schmaler als volle Breite (zentriert)
+        hero_w = area_w * 0.92
+        hero_x = x0 + (area_w - hero_w) / 2.0
+
         hero = vis[0]
-        rect(s, x0, y0, area_w, hero_h, fill=TILE, line=LINEC, lw=1)
-        add_picture(s, hero, x0 + 0.06, y0 + 0.06, area_w - 0.12, hero_h - 0.12,
+        rect(s, hero_x, y0, hero_w, hero_h, fill=TILE, line=LINEC, lw=1)
+        add_picture(s, hero, hero_x + 0.06, y0 + 0.06, hero_w - 0.12, hero_h - 0.12,
                     placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
         rest = vis[1:7]
@@ -2057,7 +2090,8 @@ def build_pptx() -> Tuple[BytesIO, str]:
     s_last = prs.slides.add_slide(prs.slide_layouts[6])
     header_last(s_last, "Investor / Organigramm", f"{company_name}")
 
-    M = 0.70
+    # ✅ weniger Rand links/rechts
+    M = 0.45
     full_w = W - 2 * M
     content_y = 1.30
     content_h = 6.05
@@ -2071,11 +2105,13 @@ def build_pptx() -> Tuple[BytesIO, str]:
     rect(s_last, left_x, top_y, col_w, top_h, fill=SOFT, line=LINEC, lw=1)
     rect(s_last, right_x, top_y, col_w, top_h, fill=SOFT, line=LINEC, lw=1)
 
+    # ✅ Textbereich Hintergrund WEISS (TILE) wie gewünscht
     pad_in = 0.14
+    rect(s_last, left_x + pad_in, top_y + pad_in, col_w - 2 * pad_in, top_h - 2 * pad_in, fill=TILE, line=LINEC, lw=1)
     add_text_autofit(
         s_last,
-        left_x + pad_in, top_y + pad_in,
-        col_w - 2 * pad_in, top_h - 2 * pad_in,
+        left_x + pad_in + 0.06, top_y + pad_in + 0.06,
+        col_w - 2 * pad_in - 0.12, top_h - 2 * pad_in - 0.12,
         org_text,
         start_size=10.0, min_size=7.0, color=TEXT, align=PP_ALIGN.JUSTIFY
     )
@@ -2119,7 +2155,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     return out, fname
 
 # ============================================================
-# Step 4 — Export
+# Step 4 — Export (✅ schöneres Laden/Status)
 # ============================================================
 if st.session_state.step == 4:
     st.markdown("<div class='h2'>4) Export</div>", unsafe_allow_html=True)
@@ -2128,8 +2164,37 @@ if st.session_state.step == 4:
     cL, cR = st.columns([1.2, 1.0], gap="large")
     with cL:
         if st.button("📥 PowerPoint erstellen", use_container_width=True):
+            prog = st.progress(0, text="Initialisiere Export …")
             try:
+                # st.status ist optional (je nach Streamlit-Version)
+                status_ctx = None
+                try:
+                    status_ctx = st.status("Export läuft …", expanded=True)
+                    status_ctx.update(state="running")
+                    status_ctx.write("Daten prüfen …")
+                except Exception:
+                    status_ctx = None
+
+                prog.progress(15, text="Daten prüfen …")
+                time.sleep(0.05)
+
+                prog.progress(35, text="Inhalte generieren (Texte/Tabellen) …")
+                if status_ctx: status_ctx.write("Inhalte generieren (Texte/Tabellen) …")
+                time.sleep(0.05)
+
+                prog.progress(55, text="Karten rendern …")
+                if status_ctx: status_ctx.write("Karten rendern …")
+                time.sleep(0.05)
+
+                prog.progress(75, text="PowerPoint bauen …")
+                if status_ctx: status_ctx.write("PowerPoint bauen …")
+
                 pptx_bytes, fname = build_pptx()
+
+                prog.progress(100, text="Fertig ✅")
+                if status_ctx:
+                    status_ctx.update(label="Export fertig ✅", state="complete", expanded=False)
+
                 st.success("PowerPoint erstellt.")
                 st.download_button(
                     "⬇️ Exposé (PPTX) herunterladen",
@@ -2139,6 +2204,12 @@ if st.session_state.step == 4:
                     use_container_width=True,
                 )
             except Exception as e:
+                prog.empty()
+                try:
+                    if status_ctx:
+                        status_ctx.update(label="Export fehlgeschlagen", state="error", expanded=True)
+                except Exception:
+                    pass
                 st.error(f"Erstellung fehlgeschlagen: {e}")
 
     with cR:
