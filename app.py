@@ -3,16 +3,6 @@
 # ============================================================
 import streamlit as st
 import time
-import os
-import base64
-
-# ✅ Page Config (NUR EINMAL) — WIDE, damit links/rechts weniger “Luft” ist
-st.set_page_config(
-    page_title="Cosimo Exposé Studio",
-    page_icon="🟥",
-    layout="wide",
-    initial_sidebar_state="collapsed",
-)
 
 LOGIN_USER = "cosimo"
 LOGIN_PASS = "cs"
@@ -25,21 +15,13 @@ if "cosimo_lock_until" not in st.session_state:
     st.session_state.cosimo_lock_until = 0.0
 
 
-def _login_logo_b64() -> str:
-    assets_dir = os.path.join(os.path.dirname(__file__), "assets") if "__file__" in globals() else "assets"
-    for ext in ("png", "jpg", "jpeg"):
-        p = os.path.join(assets_dir, f"logo.{ext}")
-        if os.path.exists(p):
-            with open(p, "rb") as f:
-                b = base64.b64encode(f.read()).decode("utf-8")
-            mime = "image/png" if ext == "png" else "image/jpeg"
-            return f"data:{mime};base64,{b}"
-    return ""
-
-
 def cosimo_login():
-    # ✅ schöner + professioneller Login mit Logo + Titel
-    logo_src = _login_logo_b64()
+    st.set_page_config(
+        page_title="Cosimo Exposé Studio – Login",
+        page_icon="🟥",
+        layout="centered",
+        initial_sidebar_state="collapsed",
+    )
 
     st.markdown(
         """
@@ -47,73 +29,54 @@ def cosimo_login():
         section[data-testid="stSidebar"] {display:none !important;}
         div[data-testid="collapsedControl"] {display:none !important;}
 
-        .stApp{
-            background: radial-gradient(1200px 600px at 20% 10%, #F7F7F7 0%, #EDEDED 45%, #E6E6E6 100%);
-        }
-
-        /* Weniger Außenabstand auch auf Login */
-        .block-container{
-            padding-top: 0.60rem !important;
-            padding-bottom: 1.10rem !important;
-            padding-left: 0.60rem !important;
-            padding-right: 0.60rem !important;
-            max-width: 1320px !important;
-        }
+        .stApp{ background: #EFEFEF; }
 
         .login-card{
             max-width:460px;
-            margin:92px auto;
-            padding:34px 34px 28px 34px;
-            border-radius:20px;
-            background: linear-gradient(180deg,#FFFFFF 0%, #F5F5F5 100%);
-            box-shadow: 0 22px 70px rgba(0,0,0,.13);
+            margin:100px auto;
+            padding:34px;
+            border-radius:18px;
+            background: linear-gradient(180deg,#FFFFFF 0%, #F6F6F6 100%);
+            box-shadow: 0 22px 70px rgba(0,0,0,.12);
             border: 1px solid rgba(0,0,0,.06);
             text-align:center;
-            position:relative;
-            overflow:hidden;
         }
-        .login-accent{
-            position:absolute; left:0; top:0; right:0; height:6px;
-            background:#E00518;
+
+        .login-brand{
+            display:flex;
+            align-items:center;
+            justify-content:center;
+            gap:12px;
+            margin-bottom:10px;
         }
         .login-logo{
-            width:140px;
-            height:auto;
-            display:block;
-            margin:10px auto 8px auto;
-            filter: drop-shadow(0 10px 25px rgba(0,0,0,.10));
+            width:44px;
+            height:44px;
+            border-radius:12px;
+            background:#E00518;
+            box-shadow:0 16px 40px rgba(224,5,24,.22);
+            display:flex;
+            align-items:center;
+            justify-content:center;
+            color:#fff;
+            font-weight:900;
+            font-size:18px;
+            letter-spacing:-0.02em;
         }
         .login-title{
             color:#111;
-            font-size:22px;
-            font-weight:950;
+            font-size:26px;
+            font-weight:900;
             letter-spacing:-0.02em;
-            margin:6px 0 4px 0;
+            margin:0;
         }
         .login-sub{
-            color:rgba(0,0,0,.58);
+            color:rgba(0,0,0,.55);
             font-size:13px;
-            margin-bottom:18px;
-        }
-        .login-badge{
-            display:inline-flex;
-            align-items:center;
-            gap:8px;
-            padding:8px 12px;
-            border-radius:999px;
-            background: rgba(224,5,24,0.08);
-            border: 1px solid rgba(224,5,24,0.22);
-            color:#111;
-            font-weight:850;
-            font-size:12px;
-            margin-bottom:18px;
-        }
-        .login-dot{
-            width:10px; height:10px; border-radius:999px; background:#E00518;
-            box-shadow:0 0 0 4px rgba(224,5,24,0.12);
+            margin:8px 0 22px 0;
         }
 
-        .stTextInput label {color:#111 !important; font-weight:850 !important;}
+        .stTextInput label {color:#111 !important; font-weight:800 !important;}
         .stTextInput input{
             border-radius:14px !important;
             background:#FFFFFF !important;
@@ -123,7 +86,7 @@ def cosimo_login():
         }
         .stTextInput input:focus{
             outline:none !important;
-            border:1px solid rgba(224,5,24,.70) !important;
+            border:1px solid rgba(224,5,24,.60) !important;
             box-shadow:0 0 0 4px rgba(224,5,24,.14) !important;
         }
 
@@ -131,7 +94,7 @@ def cosimo_login():
             border-radius:14px !important;
             background:#E00518 !important;
             color:white !important;
-            font-weight:950 !important;
+            font-weight:900 !important;
             border: 1px solid rgba(224,5,24,.65) !important;
             padding:0.78rem 1rem !important;
             box-shadow:0 16px 45px rgba(224,5,24,.22);
@@ -148,14 +111,18 @@ def cosimo_login():
         st.error(f"⛔ Zu viele Fehlversuche – bitte {wait} Sekunden warten.")
         st.stop()
 
-    st.markdown("<div class='login-card'><div class='login-accent'></div>", unsafe_allow_html=True)
+    st.markdown("<div class='login-card'>", unsafe_allow_html=True)
 
-    if logo_src:
-        st.markdown(f"<img class='login-logo' src='{logo_src}' />", unsafe_allow_html=True)
-
-    st.markdown("<div class='login-title'>Exposé Herstellung</div>", unsafe_allow_html=True)
-    st.markdown("<div class='login-sub'>Cosimo Exposé Studio · Geschützter Zugang</div>", unsafe_allow_html=True)
-    st.markdown("<div class='login-badge'><span class='login-dot'></span><span>Nur für eingeladene Nutzer</span></div>", unsafe_allow_html=True)
+    st.markdown(
+        """
+        <div class="login-brand">
+            <div class="login-logo">CO</div>
+            <div class="login-title">COSIMO</div>
+        </div>
+        <div class="login-sub">Exposé Herstellung · Geschützter Zugang</div>
+        """,
+        unsafe_allow_html=True,
+    )
 
     user = st.text_input("ID")
     pwd = st.text_input("Passwort", type="password")
@@ -184,6 +151,7 @@ if not st.session_state.cosimo_logged_in:
 # ============================================================
 # app.py — Cosimo Exposé Studio (DEUTSCH) + PPTX Generator (GOOGLE-ONLY)
 # ============================================================
+import os
 import re
 import math
 import requests
@@ -206,7 +174,7 @@ from pptx.oxml.ns import qn
 from openai import OpenAI
 
 # ============================================================
-# ✅ LOCALHOST UI — CLEAN (nur Deutsch) — kompakter (weniger Rand)
+# ✅ LOCALHOST UI — CLEAN (nur Deutsch)
 # ============================================================
 UI_BG = "#F2F2F2"
 UI_CARD = "#FFFFFF"
@@ -231,13 +199,13 @@ st.markdown(
         color: {UI_TEXT};
       }}
 
-      /* ✅ Noch weniger Außenabstand => mehr Platz */
+      /* Weniger Außenabstand => mehr Platz */
       .block-container {{
-        padding-top: 0.70rem !important;
+        padding-top: 0.75rem !important;
         padding-bottom: 1.35rem !important;
-        padding-left: 0.55rem !important;
-        padding-right: 0.55rem !important;
-        max-width: 1320px !important;
+        padding-left: 0.70rem !important;
+        padding-right: 0.70rem !important;
+        max-width: 1180px !important;
       }}
 
       .cos-shell {{
@@ -358,13 +326,13 @@ if not GMAPS_KEY:
 client = OpenAI()
 
 # ============================================================
-# ✅ PPTX COLORS (Deutsch / professionell)
+# ✅ PPTX COLORS
 # ============================================================
 ACC_RED = RGBColor(224, 5, 24)                 # #E00518 (Linie)
 TABLE_GREY = RGBColor(158, 157, 158)           # #9e9d9e (Tabellenkopf)
 
 BG_LIGHT = RGBColor(245, 245, 245)
-HEADER_BG_DARK = RGBColor(235, 235, 235)       # Titelbereich 1 Nummer dunkler
+HEADER_BG_DARK = RGBColor(235, 235, 235)
 SOFT_LIGHT = RGBColor(236, 236, 236)
 TILE_LIGHT = RGBColor(255, 255, 255)
 LINE_LIGHT = RGBColor(200, 200, 200)
@@ -700,6 +668,29 @@ def pick_pois_for_micro(lat: float, lng: float) -> List[Dict]:
     flat.sort(key=lambda x: (x["distance_m"] is None, x["distance_m"] if x["distance_m"] is not None else 10**12))
     return flat[:6]
 
+# ✅ FIX: Backward-compat alias (falls irgendwo noch pick_pois(...) aufgerufen wird)
+def pick_pois(*args, **kwargs) -> List[Dict]:
+    """
+    Kompatibilitäts-Funktion, falls im Code noch pick_pois(...) statt pick_pois_for_macro/micro aufgerufen wird.
+    Unterstützt u.a.:
+      - pick_pois(lat, lng)
+      - pick_pois(lat, lng, "macro"|"micro")
+      - pick_pois(lat, lng, scope="micro")
+    """
+    if len(args) < 2:
+        return []
+    lat = float(args[0])
+    lng = float(args[1])
+
+    scope = kwargs.get("scope", None) or kwargs.get("mode", None)
+    if scope is None and len(args) >= 3:
+        scope = args[2]
+
+    scope = str(scope).lower() if scope is not None else "macro"
+    if "mic" in scope:
+        return pick_pois_for_micro(lat, lng)
+    return pick_pois_for_macro(lat, lng)
+
 def gmaps_static_image(center: str, zoom: int, size="640x360", scale=2, maptype="hybrid") -> BytesIO:
     url = "https://maps.googleapis.com/maps/api/staticmap"
     zoom = int(max(0, min(21, int(zoom))))
@@ -726,12 +717,9 @@ def _make_map_placeholder_png(text: str, w: int = 1280, h: int = 720) -> BytesIO
     img = PILImage.new("RGBA", (w, h), (236, 236, 236, 255))
     draw = ImageDraw.Draw(img)
     try:
-        font = ImageFont.truetype("DejaVuSans.ttf", 42)
+        font = ImageFont.truetype("Arial.ttf", 42)
     except Exception:
-        try:
-            font = ImageFont.truetype("Arial.ttf", 42)
-        except Exception:
-            font = ImageFont.load_default()
+        font = ImageFont.load_default()
     txt = (text or "").strip() or "Karte aktuell nicht verfügbar."
     words = txt.split()
     lines = []
@@ -786,7 +774,7 @@ def overlay_markers_on_static_map(
     """
     ✅ Zielscheibe (Standort) wird IMMER gezeichnet.
     ✅ Distanzpunkte/Nummern nur, wenn show_poi_badges=True.
-    ✅ Nummern deutlich größer + besserer Kontrast (Makro/Mikro)
+    ✅ FIX: Zahlen sind 1 Nummer kleiner + exakt zentriert im Kreis (anchor="mm").
     """
     base_img_bytes.seek(0)
     img = PILImage.open(base_img_bytes).convert("RGBA")
@@ -800,15 +788,11 @@ def overlay_markers_on_static_map(
         return (xw - tlx, yw - tly)
 
     draw = ImageDraw.Draw(img)
-
-    # ✅ größere Schrift (besser sichtbar)
+    # ✅ 1 Nummer kleiner als vorher (48 -> 44)
     try:
-        font = ImageFont.truetype("DejaVuSans-Bold.ttf", 64)
+        font = ImageFont.truetype("Arial.ttf", 44)
     except Exception:
-        try:
-            font = ImageFont.truetype("Arial.ttf", 64)
-        except Exception:
-            font = ImageFont.load_default()
+        font = ImageFont.load_default()
 
     RED = project_color
 
@@ -826,8 +810,22 @@ def overlay_markers_on_static_map(
         out.seek(0)
         return out
 
-    # POI-Badges (1–6) — größer
-    badge_r = 34
+    def draw_centered_text(x, y, text, fill, shadow=False):
+        # Pillow anchor="mm" => middle/middle (perfekt im Kreis)
+        try:
+            if shadow:
+                draw.text((x + 2, y + 2), text, fill=(0, 0, 0, 110), font=font, anchor="mm")
+            draw.text((x, y), text, fill=fill, font=font, anchor="mm")
+        except TypeError:
+            # Fallback falls anchor nicht unterstützt
+            bbox = draw.textbbox((0, 0), text, font=font)
+            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+            if shadow:
+                draw.text((x - tw / 2 + 2, y - th / 2 + 2), text, fill=(0, 0, 0, 110), font=font)
+            draw.text((x - tw / 2, y - th / 2), text, fill=fill, font=font)
+
+    # POI-Badges (1–6)
+    badge_r = 30
     for i, p in enumerate((pois or [])[:6], start=1):
         plat, plng = p.get("lat"), p.get("lng")
         if plat is None or plng is None:
@@ -835,18 +833,12 @@ def overlay_markers_on_static_map(
         x, y = world_to_img(plat, plng)
 
         # weißer Halo
-        draw.ellipse((x - (badge_r + 12), y - (badge_r + 12), x + (badge_r + 12), y + (badge_r + 12)), fill=(255, 255, 255, 235))
+        draw.ellipse((x - (badge_r + 10), y - (badge_r + 10), x + (badge_r + 10), y + (badge_r + 10)), fill=(255, 255, 255, 235))
         # roter Kreis
         draw.ellipse((x - badge_r, y - badge_r, x + badge_r, y + badge_r), fill=RED)
 
         txt = str(i)
-        bbox = draw.textbbox((0, 0), txt, font=font)
-        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-
-        # Outline/Shadow für maximale Lesbarkeit
-        draw.text((x - tw / 2 + 2, y - th / 2 + 2), txt, fill=(0, 0, 0, 140), font=font)
-        draw.text((x - tw / 2 - 1, y - th / 2 - 1), txt, fill=(0, 0, 0, 90), font=font)
-        draw.text((x - tw / 2, y - th / 2), txt, fill=(255, 255, 255, 255), font=font)
+        draw_centered_text(x, y, txt, fill=(255, 255, 255, 255), shadow=True)
 
     out = BytesIO()
     img.save(out, format="PNG")
@@ -1218,7 +1210,6 @@ with hR:
     if logo_path_ui:
         st.image(logo_path_ui, width=120)
 
-# Step chips row + buttons
 st.markdown('<div class="stepbar">', unsafe_allow_html=True)
 chips = [("1", "Adresse & Basis"), ("2", "Tabelle & Eckdaten"), ("3", "Bilder"), ("4", "Export")]
 for idx, (n, label) in enumerate(chips, start=1):
@@ -1243,7 +1234,7 @@ with nav[3]:
 st.markdown("<hr/>", unsafe_allow_html=True)
 
 # ============================================================
-# Step 1 — Adresse & Basis + Karten-Zoom + Marker-Schalter (Makro/Mikro)
+# Step 1 — Adresse & Basis + Karten-Zoom + Marker-Schalter
 # ============================================================
 def ss_init(key, value):
     if key not in st.session_state:
@@ -1259,7 +1250,6 @@ ss_init("show_house_on", ["Deckblatt", "Eckdaten", "Makro", "Mikro", "Flurkarte"
 
 ss_init("macro_zoom", 9)
 ss_init("micro_zoom", 17)
-
 ss_init("macro_show_markers", True)
 ss_init("micro_show_markers", True)
 
@@ -1525,7 +1515,7 @@ if st.session_state.step == 2:
     st.markdown("<div class='small-muted' style='margin-top:10px;'>Wenn fertig: klicke oben auf <b>3) Bilder</b>.</div>", unsafe_allow_html=True)
 
 # ============================================================
-# Step 3 — Uploads (✅ keine Bildvorschau, nur Dateinamen)
+# Step 3 — Uploads
 # ============================================================
 def uniq_by_content(upload_list):
     seen = set()
@@ -1557,7 +1547,7 @@ ss_init("floorplans", [])
 
 if st.session_state.step == 3:
     st.markdown("<div class='h2'>3) Bilder Upload</div>", unsafe_allow_html=True)
-    st.markdown("<div class='small-muted'>Uploads werden nicht als Vorschau angezeigt – nur Dateinamen (sauberer Workflow).</div>", unsafe_allow_html=True)
+    st.markdown("<div class='small-muted'>Uploads werden nicht als Vorschau angezeigt – nur Dateinamen.</div>", unsafe_allow_html=True)
 
     upA, upB = st.columns([1.05, 1.0], gap="large")
     with upA:
@@ -1691,10 +1681,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
     nowb = datetime.now(ZoneInfo("Europe/Berlin"))
     stand_val = nowb.strftime("%d.%m.%Y")
 
-    # ✅ Noch weniger Seitenabstand (mehr Platz auf allen Seiten)
     TOP_H = 1.05
-    CONTENT_X = 0.35
-    RIGHT_MARGIN = 0.35
+    CONTENT_X = 0.45
+    RIGHT_MARGIN = 0.45
     CONTENT_W = W - CONTENT_X - RIGHT_MARGIN
 
     def header2(slide, title_txt: str, subtitle_txt: str = ""):
@@ -1702,15 +1691,11 @@ def build_pptx() -> Tuple[BytesIO, str]:
         rect(slide, 0, 0, W, TOP_H, fill=HEADBG, line=LINEC, lw=1)
         rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
 
-        logo_w, logo_h = 2.00, 0.70
-        logo_x = W - RIGHT_MARGIN - logo_w
-        title_w = max(6.0, (logo_x - CONTENT_X - 0.22))
-
-        add_textbox(slide, CONTENT_X, 0.18, title_w, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
+        add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
         if subtitle_txt:
-            add_textbox(slide, CONTENT_X, 0.70, title_w, 0.30, subtitle_txt, size=11.0, color=GREY)
+            add_textbox(slide, CONTENT_X, 0.70, 9.10, 0.30, subtitle_txt, size=11.0, color=GREY)
 
-        add_logo(slide, logo_png, slide_w=W, x_override=logo_x, y_override=0.22, w_override=logo_w, h_override=logo_h)
+        add_logo(slide, logo_png, slide_w=W, x_override=W - RIGHT_MARGIN - 2.00, y_override=0.22, w_override=2.00, h_override=0.70)
 
     def header_last(slide, title_txt: str, subtitle_txt: str = ""):
         header2(slide, title_txt, subtitle_txt)
@@ -1737,7 +1722,6 @@ def build_pptx() -> Tuple[BytesIO, str]:
         else:
             add_text_autofit(slide, x + 0.16, y + 0.14, w - 0.26, h - 0.26, "\n".join(lines), start_size=11.0, min_size=8.2, color=TEXT, align=PP_ALIGN.LEFT)
 
-    # buffers from session
     deckbild = st.session_state.get("deckbild", None)
     visu_imgs = st.session_state.get("visu_imgs", [])
     flurkarte = st.session_state.get("flurkarte", None)
@@ -1750,7 +1734,6 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     managing_director = "Geschäftsführer: Dipl.-Ing. Oral Coskun"
 
-    # KPIs totals
     sum_bgf = (st.session_state.hotel_bgf if st.session_state.use_hotel else 0) + (st.session_state.serv_bgf if st.session_state.use_serviced else 0) + (st.session_state.eg_bgf if st.session_state.use_eg_gewerbe else 0)
     sum_nf = (st.session_state.hotel_nf if st.session_state.use_hotel else 0) + (st.session_state.serv_nf if st.session_state.use_serviced else 0) + (st.session_state.eg_nf if st.session_state.use_eg_gewerbe else 0)
     tg_total = (st.session_state.tg_hotel + st.session_state.tg_serv + st.session_state.tg_eg) if st.session_state.use_tg else 0
@@ -1770,9 +1753,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
         total_month += float(tg_total) * float(st.session_state.tg_rent_per) if tg_total and st.session_state.tg_rent_per else 0.0
         total_year += nme_from_parking(tg_total, st.session_state.tg_rent_per)
 
-    # ========================================================
     # Slide 1 — Deckblatt
-    # ========================================================
     s1 = prs.slides.add_slide(prs.slide_layouts[6])
     header2(s1, st.session_state.projektart, f"{st.session_state.city}")
 
@@ -1791,20 +1772,15 @@ def build_pptx() -> Tuple[BytesIO, str]:
     add_textbox(s1, info_x + 0.24, info_y + 0.52, info_w - 0.34, 0.30, f"{st.session_state.district} · {st.session_state.city}", size=10.8, color=GREY)
     add_textbox(s1, info_x + 0.24, info_y + 0.82, info_w - 0.34, 0.26, f"Stand: {stand_val}", size=10.2, color=GREY)
 
-    # ✅ Slide 1 rechts: Firmen-Daten-Hintergrund schmaler
-    bc_w = 3.10
     company_businesscard_overlay(
         s1,
-        CONTENT_X + CONTENT_W - bc_w, 1.35,
-        bc_w, 2.25,
+        CONTENT_X + CONTENT_W - 3.20, 1.35,
+        3.20, 2.25,
         build_company_lines_for_businesscard(managing_director),
         show_title=False,
     )
 
-    # ========================================================
     # Slide 2 — Vorhabensbeschreibung / Eckdaten
-    # ✅ Tabelle passt in Hintergrund (kein Überragen)
-    # ========================================================
     s2 = prs.slides.add_slide(prs.slide_layouts[6])
     header2(
         s2,
@@ -1844,7 +1820,6 @@ def build_pptx() -> Tuple[BytesIO, str]:
     rect(s2, left_x, below_y, left_w, below_h, fill=SOFT, line=LINEC, lw=1)
     rect(s2, right_x, below_y, right_w, below_h, fill=SOFT, line=LINEC, lw=1)
 
-    # Left top: Beschreibung (ohne roten Seitenstreifen)
     desc_h = 1.55
     desc_x = left_x + PAD
     desc_y = below_y + PAD
@@ -1869,18 +1844,12 @@ def build_pptx() -> Tuple[BytesIO, str]:
         desc_text, start_size=9.6, min_size=7.8, color=TEXT, align=PP_ALIGN.JUSTIFY, v_anchor=MSO_ANCHOR.TOP
     )
 
-    # Left bottom: Table (✅ reserviert Platz für Fußnote => kein Überragen)
     rows, foot, _tot = build_table_rows_full_ui()
 
     table_x = left_x + PAD
     table_y = desc_y + desc_h + GAP_Y
     table_w = left_w - 2 * PAD
-
-    foot_h = 0.22 if foot else 0.0
-    foot_gap = 0.05 if foot else 0.0
-
-    table_h = below_h - (table_y - below_y) - PAD - (foot_h + foot_gap)
-    table_h = max(1.10, table_h)
+    table_h = below_h - (table_y - below_y) - PAD - 0.22
 
     rect(s2, table_x, table_y, table_w, table_h, fill=TILE, line=LINEC, lw=1)
     add_table(
@@ -1894,11 +1863,10 @@ def build_pptx() -> Tuple[BytesIO, str]:
     )
 
     if foot:
-        add_textbox(s2, table_x, table_y + table_h + foot_gap, table_w, foot_h,
+        add_textbox(s2, table_x, table_y + table_h + 0.06, table_w, 0.22,
                     " · ".join(foot),
                     size=9.0, color=GREY, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE, pad=6)
 
-    # Right: Bilder
     img_pad = PAD
     inner_rx = right_x + img_pad
     inner_ry = below_y + img_pad
@@ -1916,11 +1884,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
     add_picture(s2, v2, inner_rx + 0.06, inner_ry + each_h + img_gap + 0.06, inner_rw - 0.12, each_h - 0.12,
                 placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
-    # ========================================================
     # Slide 3/4 — Makro / Mikro
-    # ========================================================
     lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_name, st.session_state.house_no, st.session_state.city))
-    macro_pois = pick_pois (pick_pois_for_macro(lat, lng))  # noqa: F821
+    macro_pois = pick_pois_for_macro(lat, lng)
     micro_pois = pick_pois_for_micro(lat, lng)
 
     def info_left_map_right(slide, title_txt, sub_txt, zoom, pois, prompt_txt, show_distances=True):
@@ -1966,7 +1932,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
         "Makrolage / Analyse",
         f"{st.session_state.city} · {build_address(st.session_state.street_name, st.session_state.house_no, include_house('Makro', st.session_state.show_house_on))}",
         zoom=int(st.session_state.macro_zoom),
-        pois=pick_pois_for_macro(lat, lng),
+        pois=macro_pois,
         prompt_txt=macro_prompt,
         show_distances=bool(st.session_state.macro_show_markers),
     )
@@ -1987,9 +1953,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
         show_distances=bool(st.session_state.micro_show_markers),
     )
 
-    # ========================================================
     # Flurkarte
-    # ========================================================
     if flurkarte:
         s5 = prs.slides.add_slide(prs.slide_layouts[6])
         header2(s5, "Aktuelle Flurkarte", f"{st.session_state.city} · {build_address(st.session_state.street_name, st.session_state.house_no, include_house('Flurkarte', st.session_state.show_house_on))}")
@@ -1998,9 +1962,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
         rect(s5, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
         add_picture(s5, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
 
-    # ========================================================
     # Galleries
-    # ========================================================
     def gallery_construction(title_txt: str, uploads: List):
         if not uploads:
             return
@@ -2017,10 +1979,14 @@ def build_pptx() -> Tuple[BytesIO, str]:
             area_w, area_h = CONTENT_W - 0.20, 5.70
             gapg = 0.20
 
-            # ✅ max 3 Spalten (nicht schmal)
-            cols = 3 if n >= 3 else n
-            rowsN = int(math.ceil(n / cols)) if cols else 1
-            rowsN = min(rowsN, 3)
+            if n <= 3:
+                cols, rowsN = n, 1
+            elif n == 4:
+                cols, rowsN = 2, 2
+            elif n in (5, 6):
+                cols, rowsN = 3, 2
+            else:
+                cols, rowsN = 4, 2
 
             cell_w = (area_w - gapg * (cols - 1)) / cols
             cell_h = (area_h - gapg * (rowsN - 1)) / rowsN
@@ -2028,108 +1994,101 @@ def build_pptx() -> Tuple[BytesIO, str]:
             for i in range(n):
                 r = i // cols
                 c = i % cols
-                x = x0 + c * (cell_w + gapg)
+                if r == rowsN - 1:
+                    last_row_count = n - (cols * (rowsN - 1))
+                    shift = (((cols - last_row_count) * (cell_w + gapg)) / 2.0) if last_row_count < cols else 0.0
+                else:
+                    shift = 0.0
+                x = x0 + c * (cell_w + gapg) + shift
                 y = y0 + r * (cell_h + gapg)
                 rect(s, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
                 pic = image_fill_box_no_round(batch[i], 2800, 1600)
                 add_picture(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
-    # ✅ Visualisierung: alle Bilder groß, gleiche Größe; Deckblatt nur leicht größer; volle Seitenfüllung
-    def gallery_visuals_smart(title_txt: str, deck: Optional[BytesIO], uploads: List):
-        bufs: List[BytesIO] = []
-        hero_buf: Optional[BytesIO] = None
-
+    def gallery_visuals_hero(title_txt: str, deck: Optional[BytesIO], uploads: List):
+        vis = []
         if deck:
-            hero_buf = deck
-
+            vis.append(deck)
         for u in uploads or []:
             if u:
-                b = image_fill_box_no_round(u, 3200, 1800)
+                b = image_fill_box_no_round(u, 2800, 1600)
                 if b:
-                    bufs.append(b)
-
-        # Falls kein Deckbild vorhanden, nimm erstes Bild als “Hero”
-        if hero_buf is None and bufs:
-            hero_buf = bufs.pop(0)
-
-        if hero_buf is None:
+                    vis.append(b)
+        if not vis:
             return
 
-        def add_grid_slide(title: str, hero: Optional[BytesIO], grid: List[BytesIO]):
-            s = prs.slides.add_slide(prs.slide_layouts[6])
-            header2(s, title, f"{st.session_state.city} · {st.session_state.projektart}")
-            rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
+        s = prs.slides.add_slide(prs.slide_layouts[6])
+        header2(s, title_txt, f"{st.session_state.city} · {st.session_state.projektart}")
+        rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
 
-            x0, y0 = CONTENT_X + 0.10, 1.45
-            area_w, area_h = CONTENT_W - 0.20, 5.70
-            gap = 0.20
+        x0, y0 = CONTENT_X + 0.10, 1.45
+        area_w, area_h = CONTENT_W - 0.20, 5.70
+        hero_h = 3.35
+        gapg = 0.20
 
-            if hero and grid:
-                rest_n = len(grid)
-                rest_cols = 3 if rest_n >= 3 else rest_n
-                rest_rows = int(math.ceil(rest_n / rest_cols))
+        hero_w = area_w * 0.92
+        hero_x = x0 + (area_w - hero_w) / 2.0
 
-                # Hero nur leicht größer (nicht schmal, volle Breite)
-                hero_h = area_h * (0.48 if rest_n >= 4 else 0.52)
-                hero_h = min(hero_h, area_h - 1.55)  # Sicherheitslimit
-                hero_h = max(hero_h, area_h * 0.40)
+        hero = vis[0]
+        rect(s, hero_x, y0, hero_w, hero_h, fill=TILE, line=LINEC, lw=1)
+        add_picture(s, hero, hero_x + 0.06, y0 + 0.06, hero_w - 0.12, hero_h - 0.12,
+                    placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
-                grid_y = y0 + hero_h + gap
-                grid_h = area_h - hero_h - gap
+        rest = vis[1:7]
+        if rest:
+            grid_y = y0 + hero_h + gapg
+            grid_h = area_h - hero_h - gapg
+            cols = 3 if len(rest) >= 3 else len(rest)
+            rowsN = 2 if len(rest) > cols else 1
+            cell_w = (area_w - gapg * (cols - 1)) / cols
+            cell_h = (grid_h - gapg * (rowsN - 1)) / rowsN
 
-                cell_w = (area_w - gap * (rest_cols - 1)) / rest_cols
-                cell_h = (grid_h - gap * (rest_rows - 1)) / rest_rows
+            for i, buf in enumerate(rest):
+                r = i // cols
+                c = i % cols
+                x = x0 + c * (cell_w + gapg)
+                y = grid_y + r * (cell_h + gapg)
+                rect(s, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
+                add_picture(s, buf, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
-                rect(s, x0, y0, area_w, hero_h, fill=TILE, line=LINEC, lw=1)
-                add_picture(s, hero, x0 + 0.06, y0 + 0.06, area_w - 0.12, hero_h - 0.12,
-                            placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
-
-                for i, buf in enumerate(grid):
-                    r = i // rest_cols
-                    c = i % rest_cols
-                    x = x0 + c * (cell_w + gap)
-                    y = grid_y + r * (cell_h + gap)
-                    rect(s, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
-                    add_picture(s, buf, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
-
-            else:
-                # Nur Grid (oder nur Hero -> hero füllt alles)
-                if hero and not grid:
-                    rect(s, x0, y0, area_w, area_h, fill=TILE, line=LINEC, lw=1)
-                    add_picture(s, hero, x0 + 0.06, y0 + 0.06, area_w - 0.12, area_h - 0.12)
-                    return
-
-                grid_n = len(grid)
-                if grid_n == 0:
-                    return
-                cols = 3 if grid_n >= 3 else grid_n
-                rowsN = int(math.ceil(grid_n / cols))
-                cell_w = (area_w - gap * (cols - 1)) / cols
-                cell_h = (area_h - gap * (rowsN - 1)) / rowsN
-                for i, buf in enumerate(grid):
-                    r = i // cols
-                    c = i % cols
-                    x = x0 + c * (cell_w + gap)
-                    y = y0 + r * (cell_h + gap)
-                    rect(s, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
-                    add_picture(s, buf, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
-
-        # Erste Folie: Hero + bis zu 6 weitere (3x2 -> groß, nicht schmal)
-        first_grid = bufs[:6]
-        remaining = bufs[6:]
-        add_grid_slide(title_txt, hero_buf, first_grid)
-
-        # Weitere Folien: jeweils bis zu 6 Bilder (3x2), damit alles groß bleibt
+        remaining = vis[7:]
         while remaining:
-            batch = remaining[:6]
-            remaining = remaining[6:]
-            add_grid_slide(title_txt, None, batch)
+            sN = prs.slides.add_slide(prs.slide_layouts[6])
+            header2(sN, title_txt, f"{st.session_state.city} · {st.session_state.projektart}")
+            rect(sN, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
+
+            batch = remaining[:8]
+            remaining = remaining[8:]
+            n = len(batch)
+            x0b, y0b = CONTENT_X + 0.10, 1.45
+            area_wb, area_hb = CONTENT_W - 0.20, 5.70
+            gapb = 0.20
+
+            if n <= 3:
+                cols, rowsN = n, 1
+            elif n == 4:
+                cols, rowsN = 2, 2
+            elif n in (5, 6):
+                cols, rowsN = 3, 2
+            else:
+                cols, rowsN = 4, 2
+
+            cell_w = (area_wb - gapb * (cols - 1)) / cols
+            cell_h = (area_hb - gapb * (rowsN - 1)) / rowsN
+
+            for i in range(n):
+                r = i // cols
+                c = i % cols
+                x = x0b + c * (cell_w + gapb)
+                y = y0b + r * (cell_h + gapb)
+                rect(sN, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
+                add_picture(sN, batch[i], x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
     if bauten_imgs:
         gallery_construction("Bilder aktueller Bautenstand", bauten_imgs)
 
     if deck_buf or all_visus:
-        gallery_visuals_smart("Visualisierungen", deck_buf, all_visus)
+        gallery_visuals_hero("Visualisierungen", deck_buf, all_visus)
 
     # Grundrisse
     if floorplans:
@@ -2141,7 +2100,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
             pic = image_fill_box_no_round(fp, 3600, 2200)
             add_picture(s, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
 
-    # Letzte Folie (Organigramm / Investor)
+    # Letzte Folie
     org_left_text_de = (
         "Cosimo Investment Group GmbH ist ein inhabergeführtes Familienunternehmen mit Sitz in Duisburg "
         "und seit 1995 erfolgreich im deutschen Immobilienmarkt tätig. Hauptgesellschafter und Geschäftsführer "
@@ -2162,8 +2121,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     s_last = prs.slides.add_slide(prs.slide_layouts[6])
     header_last(s_last, "Investor / Organigramm", f"{company_name}")
 
-    # ✅ weniger Rand links/rechts
-    M = CONTENT_X
+    M = 0.45
     full_w = W - 2 * M
     content_y = 1.30
     content_h = 6.05
@@ -2204,26 +2162,19 @@ def build_pptx() -> Tuple[BytesIO, str]:
     card_w = (ref_w - 3 * gap2) / 4
     card_h = ref_h
 
-    # ✅ Letzte Seite: 4 Bilder ohne weißen Hintergrund dahinter (nur leicht grau), mehr befüllt
     for i in range(4):
         x = ref_x + i * (card_w + gap2)
         y = ref_y
         rect(s_last, x, y, card_w, card_h, fill=SOFT, line=LINEC, lw=1)
 
-        pad_card = 0.08
+        # ✅ hier bleibt bewusst NUR das Grau (SOFT) – kein extra weißer Hintergrund hinter Bildern
         img_buf = ref_imgs_bufs[i] if i < len(ref_imgs_bufs) else None
         if img_buf:
-            pic = image_fill_box_no_round(img_buf, 2600, 1700)
-            add_picture(
-                s_last,
-                pic,
-                x + pad_card,
-                y + pad_card,
-                card_w - 2 * pad_card,
-                card_h - 2 * pad_card,
-            )
+            pic = image_fill_box_no_round(img_buf, 2400, 1500)
+            pad_img = 0.12
+            add_picture(s_last, pic, x + pad_img, y + pad_img, card_w - 2 * pad_img, card_h - 2 * pad_img)
         else:
-            add_textbox(s_last, x + pad_card, y + (card_h / 2) - 0.2, card_w - 2 * pad_card, 0.4,
+            add_textbox(s_last, x + 0.12, y + (card_h / 2) - 0.2, card_w - 0.24, 0.4,
                         "Kein Bild vorhanden.", size=10.5, color=GREY, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
 
     out = BytesIO()
