@@ -312,18 +312,32 @@ st.markdown(
 NBSP = "\u00A0"
 
 # ============================================================
-# ENV / API
+# ENV / API  (Streamlit Secrets FIRST)
 # ============================================================
-if not os.getenv("OPENAI_API_KEY"):
-    st.error("OPENAI_API_KEY ist nicht gesetzt.")
+def get_secret(name: str) -> str:
+    # Streamlit Cloud: st.secrets
+    v = ""
+    try:
+        v = str(st.secrets.get(name, "")).strip()
+    except Exception:
+        v = ""
+    # Local fallback: ENV
+    if not v:
+        v = (os.getenv(name) or "").strip()
+    return v
+
+OPENAI_KEY = get_secret("OPENAI_API_KEY")
+if not OPENAI_KEY:
+    st.error("OPENAI_API_KEY ist nicht gesetzt. (Settings → Secrets oder ENV)")
     st.stop()
 
-GMAPS_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
+GMAPS_KEY = get_secret("GOOGLE_MAPS_API_KEY")
 if not GMAPS_KEY:
-    st.error("GOOGLE_MAPS_API_KEY ist nicht gesetzt.")
+    st.error("GOOGLE_MAPS_API_KEY ist nicht gesetzt. (Settings → Secrets oder ENV)")
     st.stop()
 
-client = OpenAI()
+client = OpenAI(api_key=OPENAI_KEY)
+
 
 # ============================================================
 # ✅ PPTX COLORS
