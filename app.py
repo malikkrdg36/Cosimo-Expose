@@ -124,7 +124,7 @@ def cosimo_login():
     now = time.time()
     if now < st.session_state.cosimo_lock_until:
         wait = int(st.session_state.cosimo_lock_until - now)
-        st.error(f"⛔ Zu viele Fehlversuche – bitte {wait} Sekunden warten.")
+        st.error(f" Zu viele Fehlversuche – bitte {wait} Sekunden warten.")
         st.stop()
 
     st.markdown("<div class='login-card'>", unsafe_allow_html=True)
@@ -1587,32 +1587,37 @@ if st.session_state.step == 2:
     else:
         for unit_id in st.session_state.active_units:
             row = st.session_state.unit_data.get(unit_id, {})
+            ss_init(f"bgfoi_{unit_id}", float(row.get("bgf_oi", 0.0)))
+            ss_init(f"bgfui_{unit_id}", float(row.get("bgf_ui", 0.0)))
+            ss_init(f"nf_{unit_id}", float(row.get("nf", 0.0)))
+            ss_init(f"qty_{unit_id}", int(row.get("qty", 0)))
+            ss_init(f"bill_{unit_id}", row.get("bill", "pro_einheit"))
+            ss_init(f"rate_{unit_id}", float(row.get("rate", 0.0)))
+            ss_init(f"marker_{unit_id}", row.get("marker", ""))
             st.markdown(f"<div class='small-muted'><b>{row.get('code','')} – {row.get('label','')}</b></div>", unsafe_allow_html=True)
 
             d1, d2, d3, d4 = st.columns([1, 1, 1, 1], gap="large")
             with d1:
-                row["bgf_oi"] = st.number_input("BGF o.i. (m²)", 0.0, value=float(row.get("bgf_oi", 0.0)), key=f"bgfoi_{unit_id}")
+                row["bgf_oi"] = st.number_input("BGF o.i. (m²)", 0.0, key=f"bgfoi_{unit_id}")
             with d2:
-                row["bgf_ui"] = st.number_input("BGF u.i. (m²)", 0.0, value=float(row.get("bgf_ui", 0.0)), key=f"bgfui_{unit_id}")
+                row["bgf_ui"] = st.number_input("BGF u.i. (m²)", 0.0, key=f"bgfui_{unit_id}")
             with d3:
-                row["nf"] = st.number_input("NF (m²)", 0.0, value=float(row.get("nf", 0.0)), key=f"nf_{unit_id}")
+                row["nf"] = st.number_input("NF (m²)", 0.0, key=f"nf_{unit_id}")
             with d4:
-                row["qty"] = st.number_input("Anzahl", 0, value=int(row.get("qty", 0)), key=f"qty_{unit_id}")
+                row["qty"] = st.number_input("Anzahl", 0, key=f"qty_{unit_id}")
 
             e1, e2, e3 = st.columns([1, 1, 1], gap="large")
             with e1:
-                bill_val = row.get("bill", "pro_einheit")
                 row["bill"] = st.selectbox(
                     "Abrechnung",
                     list(BILLING.keys()),
-                    index=list(BILLING.keys()).index(bill_val) if bill_val in BILLING else 0,
                     format_func=lambda k: BILLING[k],
                     key=f"bill_{unit_id}",
                 )
             with e2:
-                row["rate"] = st.number_input(BILLING.get(row["bill"], "Ansatz"), 0.0, value=float(row.get("rate", 0.0)), key=f"rate_{unit_id}")
+                row["rate"] = st.number_input(BILLING.get(row["bill"], "Ansatz"), 0.0, key=f"rate_{unit_id}")
             with e3:
-                row["marker"] = st.text_input("Marker (optional, z.B. * / **)", value=row.get("marker", ""), key=f"marker_{unit_id}")
+                row["marker"] = st.text_input("Marker (optional, z.B. * / **)", key=f"marker_{unit_id}")
 
             st.session_state.unit_data[unit_id] = row
             st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
@@ -1761,7 +1766,7 @@ if st.session_state.step == 3:
 
     nav1, nav2 = st.columns([1, 1], gap="large")
     with nav1:
-        if st.button("← Zurück zu Schritt 2", use_container_width=True):
+        if st.button(" Zurück zu Schritt 2", use_container_width=True):
             set_step(2)
     with nav2:
         if st.button("Weiter zu Schritt 4 →", use_container_width=True):
