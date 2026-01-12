@@ -1,6 +1,7 @@
 # ============================================================
 # COSIMO LOGIN GATE — SINGLE USER / PRODUCTIVE
 # ============================================================
+import os
 import streamlit as st
 import time
 
@@ -23,22 +24,30 @@ def cosimo_login():
         initial_sidebar_state="collapsed",
     )
 
+    assets_dir = os.path.join(os.path.dirname(__file__), "assets") if "__file__" in globals() else "assets"
+    login_logo_path = None
+    for ext in ("png", "jpg", "jpeg"):
+        p = os.path.join(assets_dir, f"logo.{ext}")
+        if os.path.exists(p):
+            login_logo_path = p
+            break
+
     st.markdown(
         """
         <style>
         section[data-testid="stSidebar"] {display:none !important;}
         div[data-testid="collapsedControl"] {display:none !important;}
 
-        .stApp{ background: #EFEFEF; }
+        .stApp{ background: #EFF1F4; }
 
         .login-card{
             max-width:460px;
             margin:100px auto;
-            padding:34px;
-            border-radius:18px;
-            background: linear-gradient(180deg,#FFFFFF 0%, #F6F6F6 100%);
-            box-shadow: 0 22px 70px rgba(0,0,0,.12);
-            border: 1px solid rgba(0,0,0,.06);
+            padding:34px 32px 30px 32px;
+            border-radius:20px;
+            background: #FFFFFF;
+            box-shadow: 0 26px 80px rgba(0,0,0,.10);
+            border: 1px solid rgba(0,0,0,.08);
             text-align:center;
         }
 
@@ -47,12 +56,12 @@ def cosimo_login():
             align-items:center;
             justify-content:center;
             gap:12px;
-            margin-bottom:10px;
+            margin-bottom:6px;
         }
         .login-logo{
-            width:44px;
-            height:44px;
-            border-radius:12px;
+            width:46px;
+            height:46px;
+            border-radius:14px;
             background:#E00518;
             box-shadow:0 16px 40px rgba(224,5,24,.22);
             display:flex;
@@ -65,24 +74,31 @@ def cosimo_login():
         }
         .login-title{
             color:#111;
-            font-size:26px;
-            font-weight:900;
+            font-size:25px;
+            font-weight:800;
             letter-spacing:-0.02em;
             margin:0;
         }
         .login-sub{
             color:rgba(0,0,0,.55);
             font-size:13px;
-            margin:8px 0 22px 0;
+            margin:8px 0 18px 0;
+        }
+
+        .login-micro{
+            color:rgba(0,0,0,.48);
+            font-size:12px;
+            margin:0 0 16px 0;
         }
 
         .stTextInput label {color:#111 !important; font-weight:800 !important;}
         .stTextInput input{
-            border-radius:14px !important;
+            border-radius:12px !important;
             background:#FFFFFF !important;
-            border: 1px solid rgba(0,0,0,.12) !important;
+            border: 1px solid rgba(0,0,0,.14) !important;
             font-weight:700;
             color:#111 !important;
+            padding:0.58rem 0.75rem !important;
         }
         .stTextInput input:focus{
             outline:none !important;
@@ -91,7 +107,7 @@ def cosimo_login():
         }
 
         .stButton button{
-            border-radius:14px !important;
+            border-radius:12px !important;
             background:#E00518 !important;
             color:white !important;
             font-weight:900 !important;
@@ -113,13 +129,17 @@ def cosimo_login():
 
     st.markdown("<div class='login-card'>", unsafe_allow_html=True)
 
+    if login_logo_path:
+        st.image(login_logo_path, width=84)
+
     st.markdown(
         """
         <div class="login-brand">
             <div class="login-logo">CO</div>
             <div class="login-title">COSIMO</div>
         </div>
-        <div class="login-sub">Exposé Herstellung · Geschützter Zugang</div>
+        <div class="login-sub">Exposé Studio · Geschützter Zugang</div>
+        <div class="login-micro">Bitte melden Sie sich mit Ihren Zugangsdaten an.</div>
         """,
         unsafe_allow_html=True,
     )
@@ -151,7 +171,6 @@ if not st.session_state.cosimo_logged_in:
 # ============================================================
 # app.py — Cosimo Exposé Studio (DEUTSCH) + PPTX Generator (GOOGLE-ONLY)
 # ============================================================
-import os
 import re
 import math
 import random
@@ -262,9 +281,13 @@ st.markdown(
         color:{UI_MUTED}; font-size: 12px;
       }}
       hr {{
-        border: none; height: 1px;
-        background: {UI_LINE};
-        margin: 14px 0;
+        display:none;
+      }}
+      .cos-divider {{
+        height:1px;
+        background:{UI_LINE};
+        margin:12px 0;
+        border-radius:999px;
       }}
 
       .stButton > button,
@@ -1201,7 +1224,7 @@ with nav[3]:
     if st.button("4 · Export", use_container_width=True):
         set_step(4)
 
-st.markdown("<hr/>", unsafe_allow_html=True)
+st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
 
 # ============================================================
 # Session init helper
@@ -1240,7 +1263,7 @@ if st.session_state.step == 1:
     with topA:
         st.session_state.expose_type = st.selectbox("Exposé-Typ", ["Intern", "Bank"], index=0 if st.session_state.expose_type == "Intern" else 1)
     with topB:
-        st.caption("")
+        st.markdown("<div class='small-muted'>&nbsp;</div>", unsafe_allow_html=True)
 
     a1, a3, a4 = st.columns([1.55, 1.0, 1.0], gap="large")
     with a1:
@@ -1336,6 +1359,84 @@ BILLING = {
     "pro_einheit": "NM pro Einheit/Monat (€)",
     "pro_m2": "NM pro m²/Monat (€)",
 }
+
+def _round_val(val: float, step: float = 1.0) -> float:
+    return round(val / step) * step
+
+def generate_random_unit_data(unit_id: str) -> dict:
+    if unit_id == "WE":
+        return {
+            "qty": random.randint(24, 72),
+            "nf": _round_val(random.uniform(1600, 3600), 5),
+            "bgf_oi": _round_val(random.uniform(1900, 4200), 5),
+            "bgf_ui": _round_val(random.uniform(80, 320), 5),
+            "bill": "pro_m2",
+            "rate": _round_val(random.uniform(12.5, 18.5), 0.1),
+        }
+    if unit_id == "GE":
+        return {
+            "qty": random.randint(3, 10),
+            "nf": _round_val(random.uniform(700, 1900), 5),
+            "bgf_oi": _round_val(random.uniform(820, 2300), 5),
+            "bgf_ui": _round_val(random.uniform(60, 240), 5),
+            "bill": "pro_m2",
+            "rate": _round_val(random.uniform(14.5, 22.5), 0.1),
+        }
+    if unit_id == "Zi":
+        return {
+            "qty": random.randint(90, 170),
+            "nf": _round_val(random.uniform(2300, 5200), 5),
+            "bgf_oi": _round_val(random.uniform(2600, 6000), 5),
+            "bgf_ui": _round_val(random.uniform(40, 240), 5),
+            "bill": "pro_einheit",
+            "rate": _round_val(random.uniform(380, 540), 5),
+        }
+    if unit_id == "EH":
+        return {
+            "qty": random.randint(8, 18),
+            "nf": _round_val(random.uniform(850, 2100), 5),
+            "bgf_oi": _round_val(random.uniform(980, 2500), 5),
+            "bgf_ui": _round_val(random.uniform(40, 180), 5),
+            "bill": "pro_einheit",
+            "rate": _round_val(random.uniform(1200, 2100), 5),
+        }
+    if unit_id == "APP":
+        return {
+            "qty": random.randint(35, 110),
+            "nf": _round_val(random.uniform(950, 2600), 5),
+            "bgf_oi": _round_val(random.uniform(1150, 3000), 5),
+            "bgf_ui": _round_val(random.uniform(40, 200), 5),
+            "bill": "pro_einheit",
+            "rate": _round_val(random.uniform(420, 650), 5),
+        }
+    if unit_id == "ST_oi":
+        return {
+            "qty": random.randint(20, 85),
+            "nf": 0.0,
+            "bgf_oi": _round_val(random.uniform(70, 220), 5),
+            "bgf_ui": 0.0,
+            "bill": "pro_einheit",
+            "rate": _round_val(random.uniform(45, 80), 1),
+        }
+    if unit_id == "ST_ui":
+        return {
+            "qty": random.randint(20, 85),
+            "nf": 0.0,
+            "bgf_oi": 0.0,
+            "bgf_ui": _round_val(random.uniform(70, 240), 5),
+            "bill": "pro_einheit",
+            "rate": _round_val(random.uniform(55, 95), 1),
+        }
+    if unit_id == "GA":
+        return {
+            "qty": random.randint(8, 28),
+            "nf": 0.0,
+            "bgf_oi": _round_val(random.uniform(140, 360), 5),
+            "bgf_ui": 0.0,
+            "bill": "pro_einheit",
+            "rate": _round_val(random.uniform(70, 125), 1),
+        }
+    return {}
 
 def compute_row(row: dict) -> dict:
     code = (row.get("code") or "").strip()
@@ -1514,45 +1615,23 @@ if st.session_state.step == 2:
                 row["marker"] = st.text_input("Marker (optional, z.B. * / **)", value=row.get("marker", ""), key=f"marker_{unit_id}")
 
             st.session_state.unit_data[unit_id] = row
-            st.markdown("<hr/>", unsafe_allow_html=True)
+            st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
     card_end()
 
     card_start("Musterwerte für Demo", "Erzeugt plausible Zufallswerte für alle aktivierten Einheiten.")
     if st.button("Muster erstellen", use_container_width=True):
         for unit_id in st.session_state.active_units:
             row = st.session_state.unit_data.get(unit_id, {})
-            if unit_id == "WE":
-                row.update({"qty": random.randint(20, 80), "nf": random.uniform(1200, 4200), "bgf_oi": random.uniform(1400, 4800), "bgf_ui": random.uniform(0, 350)})
-                row["bill"] = "pro_m2"
-                row["rate"] = random.uniform(12, 19)
-            elif unit_id == "GE":
-                row.update({"qty": random.randint(2, 8), "nf": random.uniform(600, 1800), "bgf_oi": random.uniform(700, 2100), "bgf_ui": random.uniform(0, 250)})
-                row["bill"] = "pro_m2"
-                row["rate"] = random.uniform(14, 24)
-            elif unit_id == "Zi":
-                row.update({"qty": random.randint(80, 180), "nf": random.uniform(2000, 5200), "bgf_oi": random.uniform(2400, 6000), "bgf_ui": random.uniform(0, 300)})
-                row["bill"] = "pro_einheit"
-                row["rate"] = random.uniform(380, 560)
-            elif unit_id == "EH":
-                row.update({"qty": random.randint(6, 20), "nf": random.uniform(800, 2200), "bgf_oi": random.uniform(900, 2600), "bgf_ui": random.uniform(0, 250)})
-                row["bill"] = "pro_einheit"
-                row["rate"] = random.uniform(1200, 2200)
-            elif unit_id == "APP":
-                row.update({"qty": random.randint(30, 110), "nf": random.uniform(900, 2600), "bgf_oi": random.uniform(1100, 2900), "bgf_ui": random.uniform(0, 220)})
-                row["bill"] = "pro_einheit"
-                row["rate"] = random.uniform(420, 680)
-            elif unit_id == "ST_oi":
-                row.update({"qty": random.randint(20, 90), "nf": 0.0, "bgf_oi": random.uniform(60, 220), "bgf_ui": 0.0})
-            elif unit_id == "ST_ui":
-                row.update({"qty": random.randint(20, 90), "nf": 0.0, "bgf_oi": 0.0, "bgf_ui": random.uniform(60, 220)})
-                row["bill"] = "pro_einheit"
-                row["rate"] = random.uniform(55, 95)
-            elif unit_id == "GA":
-                row.update({"qty": random.randint(6, 30), "nf": 0.0, "bgf_oi": random.uniform(120, 380), "bgf_ui": 0.0})
-                row["bill"] = "pro_einheit"
-                row["rate"] = random.uniform(70, 130)
+            row.update(generate_random_unit_data(unit_id))
             row["marker"] = row.get("marker", "")
             st.session_state.unit_data[unit_id] = row
+            st.session_state[f"bgfoi_{unit_id}"] = float(row.get("bgf_oi", 0.0))
+            st.session_state[f"bgfui_{unit_id}"] = float(row.get("bgf_ui", 0.0))
+            st.session_state[f"nf_{unit_id}"] = float(row.get("nf", 0.0))
+            st.session_state[f"qty_{unit_id}"] = int(row.get("qty", 0))
+            st.session_state[f"bill_{unit_id}"] = row.get("bill", "pro_einheit")
+            st.session_state[f"rate_{unit_id}"] = float(row.get("rate", 0.0))
+            st.session_state[f"marker_{unit_id}"] = row.get("marker", "")
         st.rerun()
     card_end()
 
@@ -1856,8 +1935,8 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     company_businesscard_overlay(
         s1,
-        CONTENT_X + CONTENT_W - 3.20, 1.35,
-        3.20, 2.25,
+        CONTENT_X + CONTENT_W - 3.20, 1.45,
+        3.20, 1.85,
         build_company_lines_for_businesscard(managing_director),
         show_title=False,
     )
@@ -2048,9 +2127,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
             batch = imgs[:8]
             imgs = imgs[8:]
             n = len(batch)
-            x0, y0 = CONTENT_X + 0.10, 1.45
-            area_w, area_h = CONTENT_W - 0.20, 5.70
-            gapg = 0.20
+            x0, y0 = CONTENT_X + 0.22, 1.42
+            area_w, area_h = CONTENT_W - 0.44, 5.76
+            gapg = 0.18
 
             if n <= 3:
                 cols, rowsN = n, 1
@@ -2075,7 +2154,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 x = x0 + c * (cell_w + gapg) + shift
                 y = y0 + r * (cell_h + gapg)
                 rect(s, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
-                pic = image_fill_box_no_round(batch[i], 2800, 1600)
+                pic = image_fill_box_no_round(batch[i], int(cell_w * 1000), int(cell_h * 1000))
                 add_picture(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
     def gallery_visuals_hero(title_txt: str, deck: Optional[BytesIO], uploads: List):
@@ -2084,47 +2163,11 @@ def build_pptx() -> Tuple[BytesIO, str]:
             vis.append(deck)
         for u in uploads or []:
             if u:
-                b = image_fill_box_no_round(u, 2800, 1600)
-                if b:
-                    vis.append(b)
+                vis.append(u)
         if not vis:
             return
-
-        s = prs.slides.add_slide(prs.slide_layouts[6])
-        header2(s, title_txt, f"{st.session_state.city} · {st.session_state.projektart}")
-        rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
-
-        x0, y0 = CONTENT_X + 0.10, 1.45
-        area_w, area_h = CONTENT_W - 0.20, 5.70
-        hero_h = 3.35
-        gapg = 0.20
-
-        hero_w = area_w * 0.92
-        hero_x = x0 + (area_w - hero_w) / 2.0
-
-        hero = vis[0]
-        rect(s, hero_x, y0, hero_w, hero_h, fill=TILE, line=LINEC, lw=1)
-        add_picture(s, hero, hero_x + 0.06, y0 + 0.06, hero_w - 0.12, hero_h - 0.12,
-                    placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
-
-        rest = vis[1:7]
-        if rest:
-            grid_y = y0 + hero_h + gapg
-            grid_h = area_h - hero_h - gapg
-            cols = 3 if len(rest) >= 3 else len(rest)
-            rowsN = 2 if len(rest) > cols else 1
-            cell_w = (area_w - gapg * (cols - 1)) / cols
-            cell_h = (grid_h - gapg * (rowsN - 1)) / rowsN
-
-            for i, buf in enumerate(rest):
-                r = i // cols
-                c = i % cols
-                x = x0 + c * (cell_w + gapg)
-                y = grid_y + r * (cell_h + gapg)
-                rect(s, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
-                add_picture(s, buf, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
-
-        remaining = vis[7:]
+        first_batch = True
+        remaining = vis[:]
         while remaining:
             sN = prs.slides.add_slide(prs.slide_layouts[6])
             header2(sN, title_txt, f"{st.session_state.city} · {st.session_state.projektart}")
@@ -2133,9 +2176,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
             batch = remaining[:8]
             remaining = remaining[8:]
             n = len(batch)
-            x0b, y0b = CONTENT_X + 0.10, 1.45
-            area_wb, area_hb = CONTENT_W - 0.20, 5.70
-            gapb = 0.20
+            x0b, y0b = CONTENT_X + 0.22, 1.42
+            area_wb, area_hb = CONTENT_W - 0.44, 5.76
+            gapb = 0.18
 
             if n <= 3:
                 cols, rowsN = n, 1
@@ -2155,7 +2198,10 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 x = x0b + c * (cell_w + gapb)
                 y = y0b + r * (cell_h + gapb)
                 rect(sN, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
-                add_picture(sN, batch[i], x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
+                inner_pad = 0.04 if (first_batch and i == 0) else 0.06
+                img = image_fill_box_no_round(batch[i], int(cell_w * 1000), int(cell_h * 1000))
+                add_picture(sN, img, x + inner_pad, y + inner_pad, cell_w - (inner_pad * 2), cell_h - (inner_pad * 2))
+            first_batch = False
 
     if bauten_imgs:
         construction_title = (st.session_state.get("bautenstand_text") or "").strip()
