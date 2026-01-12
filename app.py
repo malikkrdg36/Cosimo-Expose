@@ -154,6 +154,7 @@ if not st.session_state.cosimo_logged_in:
 import os
 import re
 import math
+import random
 import requests
 from io import BytesIO
 from typing import List, Dict, Tuple, Optional
@@ -176,14 +177,14 @@ from openai import OpenAI
 # ============================================================
 # ✅ LOCALHOST UI — CLEAN (nur Deutsch)
 # ============================================================
-UI_BG = "#F7F7F8"
+UI_BG = "#F6F7F9"
 UI_CARD = "#FFFFFF"
-UI_CARD_2 = "#FCFCFD"
+UI_CARD_2 = "#FBFBFD"
 UI_LINE = "rgba(0,0,0,0.06)"
-UI_TEXT = "#111111"
+UI_TEXT = "#121212"
 UI_MUTED = "rgba(0,0,0,0.55)"
 UI_ACC = "#E00518"
-UI_HEAD = "#F0F0F2"  # Titelbereich 1 Nummer dunkler
+UI_HEAD = "#EEF0F4"  # Titelbereich 1 Nummer dunkler
 
 st.markdown(
     f"""
@@ -201,39 +202,64 @@ st.markdown(
 
       /* Weniger Außenabstand => mehr Platz */
       .block-container {{
-        padding-top: 0.40rem !important;
-        padding-bottom: 0.75rem !important;
-        padding-left: 0.45rem !important;
-        padding-right: 0.45rem !important;
-        max-width: 1140px !important;
+        padding-top: 0.55rem !important;
+        padding-bottom: 1rem !important;
+        padding-left: 0.75rem !important;
+        padding-right: 0.75rem !important;
+        max-width: 1240px !important;
       }}
 
       .cos-shell {{
         border: 1px solid {UI_LINE};
-        border-radius: 16px;
+        border-radius: 20px;
         background: {UI_CARD};
-        box-shadow: 0 10px 40px rgba(0,0,0,0.06);
-        padding: 10px 10px;
+        box-shadow: 0 18px 60px rgba(0,0,0,0.08);
+        padding: 14px 14px 6px 14px;
       }}
       .cos-header {{
         display:flex; align-items:center; justify-content:space-between; gap:16px;
-        padding: 10px 12px;
-        border-radius: 12px;
+        padding: 14px 16px;
+        border-radius: 16px;
         background: {UI_HEAD};
         border: 1px solid {UI_LINE};
       }}
       .cos-title {{
-        font-size: 20px; font-weight: 900; letter-spacing: -0.02em; margin:0; color:{UI_TEXT};
+        font-size: 22px; font-weight: 900; letter-spacing: -0.02em; margin:0; color:{UI_TEXT};
       }}
       .cos-sub {{
-        margin-top: 3px; color: rgba(0,0,0,0.62); font-size: 12px;
+        margin-top: 4px; color: rgba(0,0,0,0.62); font-size: 12.5px;
+      }}
+      .cos-stepper {{
+        display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin-top: 10px;
+      }}
+      .step-chip {{
+        padding: 6px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 800;
+        border: 1px solid {UI_LINE}; background: {UI_CARD_2}; color: {UI_MUTED};
+      }}
+      .step-chip.active {{
+        background: rgba(224,5,24,0.12); color: {UI_ACC}; border-color: rgba(224,5,24,0.25);
+      }}
+
+      .cos-card {{
+        border: 1px solid {UI_LINE};
+        border-radius: 16px;
+        background: {UI_CARD};
+        padding: 16px;
+        box-shadow: 0 8px 24px rgba(0,0,0,0.04);
+        margin-bottom: 14px;
+      }}
+      .cos-card-title {{
+        font-weight: 900; font-size: 14px; margin: 0 0 6px 0; color: {UI_TEXT};
+      }}
+      .cos-card-desc {{
+        color:{UI_MUTED}; font-size: 12px; margin-bottom: 12px;
       }}
 
       .h2 {{
-        font-weight: 900; font-size: 14px; margin: 0 0 8px 0; color: {UI_TEXT};
+        font-weight: 900; font-size: 16px; margin: 0 0 10px 0; color: {UI_TEXT};
       }}
       .small-muted {{
-        color:{UI_MUTED}; font-size: 11.5px;
+        color:{UI_MUTED}; font-size: 12px;
       }}
       hr {{
         border: none; height: 1px;
@@ -248,8 +274,8 @@ st.markdown(
         background: {UI_ACC} !important;
         color: white !important;
         font-weight: 800 !important;
-        padding: 0.68rem 0.9rem !important;
-        box-shadow: 0 10px 28px rgba(224,5,24,0.14);
+        padding: 0.70rem 0.95rem !important;
+        box-shadow: 0 12px 30px rgba(224,5,24,0.16);
       }}
       .stButton > button:hover,
       .stDownloadButton > button:hover {{
@@ -275,7 +301,7 @@ st.markdown(
       }}
 
       div[data-testid="stDataFrame"] {{
-        border-radius: 14px;
+        border-radius: 16px;
         overflow: hidden;
         border: 1px solid rgba(0,0,0,0.08);
       }}
@@ -1109,6 +1135,22 @@ if "step" not in st.session_state:
 def set_step(n: int):
     st.session_state.step = int(n)
 
+def step_label(step_id: int) -> str:
+    labels = {
+        1: "Adresse",
+        2: "Tabelle",
+        3: "Bilder",
+        4: "Export",
+    }
+    return labels.get(step_id, f"Schritt {step_id}")
+
+def render_stepper(active: int):
+    chips = []
+    for i in range(1, 5):
+        cls = "step-chip active" if i == active else "step-chip"
+        chips.append(f"<span class='{cls}'>Schritt {i} · {step_label(i)}</span>")
+    st.markdown("<div class='cos-stepper'>" + "".join(chips) + "</div>", unsafe_allow_html=True)
+
 # ============================================================
 # Fixed company data
 # ============================================================
@@ -1133,12 +1175,13 @@ with hL:
         """
         <div>
           <div class="cos-title">Cosimo Exposé Studio</div>
-          <div class="cos-sub">Eingabe in 4 Schritten · Export als PPTX</div>
+          <div class="cos-sub">Enterprise-Exposé · Strukturierter Wizard · Export als PPTX</div>
         </div>
         """,
         unsafe_allow_html=True,
     )
     st.markdown("</div>", unsafe_allow_html=True)
+    render_stepper(st.session_state.step)
 
 with hR:
     if logo_path_ui:
@@ -1146,16 +1189,16 @@ with hR:
 
 nav = st.columns(4, gap="small")
 with nav[0]:
-    if st.button("Adresse", use_container_width=True):
+    if st.button("1 · Adresse", use_container_width=True):
         set_step(1)
 with nav[1]:
-    if st.button("Tabelle", use_container_width=True):
+    if st.button("2 · Tabelle", use_container_width=True):
         set_step(2)
 with nav[2]:
-    if st.button("Bilder", use_container_width=True):
+    if st.button("3 · Bilder", use_container_width=True):
         set_step(3)
 with nav[3]:
-    if st.button("Export", use_container_width=True):
+    if st.button("4 · Export", use_container_width=True):
         set_step(4)
 
 st.markdown("<hr/>", unsafe_allow_html=True)
@@ -1166,6 +1209,15 @@ st.markdown("<hr/>", unsafe_allow_html=True)
 def ss_init(key, value):
     if key not in st.session_state:
         st.session_state[key] = value
+
+def card_start(title: str, desc: str = ""):
+    st.markdown("<div class='cos-card'>", unsafe_allow_html=True)
+    st.markdown(f"<div class='cos-card-title'>{title}</div>", unsafe_allow_html=True)
+    if desc:
+        st.markdown(f"<div class='cos-card-desc'>{desc}</div>", unsafe_allow_html=True)
+
+def card_end():
+    st.markdown("</div>", unsafe_allow_html=True)
 
 # ============================================================
 # Step 1 — Adresse & Basis + Karten-Zoom + Marker-Schalter
@@ -1183,8 +1235,7 @@ ss_init("macro_show_markers", True)
 ss_init("micro_show_markers", True)
 
 if st.session_state.step == 1:
-    st.markdown("<div class='h2'>1) Adresse & Basis</div>", unsafe_allow_html=True)
-
+    card_start("1) Adresse & Basis", "Zentrale Projektdaten für die Titelseiten und Karten.")
     topA, topB = st.columns([1, 1], gap="large")
     with topA:
         st.session_state.expose_type = st.selectbox("Exposé-Typ", ["Intern", "Bank"], index=0 if st.session_state.expose_type == "Intern" else 1)
@@ -1200,11 +1251,9 @@ if st.session_state.step == 1:
         st.session_state.district = st.text_input("Stadtteil/Bezirk", value=st.session_state.district)
 
     st.session_state.projektart = st.text_input("Projektart (Titel)", value=st.session_state.projektart)
+    card_end()
 
-    st.markdown("<hr/>", unsafe_allow_html=True)
-    st.markdown("<div class='h2'>Karten-Einstellung</div>", unsafe_allow_html=True)
-    st.markdown("<div class='small-muted'>Zoom + optional Distanzpunkte. Zielscheibe (Standort) wird immer angezeigt.</div>", unsafe_allow_html=True)
-
+    card_start("Karten-Einstellung", "Zoom + optionale Distanzpunkte. Die Zielscheibe (Standort) wird immer angezeigt.")
     z1, z2 = st.columns([1, 1], gap="large")
     with z1:
         st.session_state.macro_zoom = st.slider("Makrolage: Zoom (weiter weg = kleinere Zahl)", min_value=4, max_value=16, value=int(st.session_state.macro_zoom))
@@ -1216,10 +1265,9 @@ if st.session_state.step == 1:
         st.session_state.macro_show_markers = st.checkbox("Makrolage: Distanzen anzeigen (1–6)", value=bool(st.session_state.macro_show_markers))
     with c2:
         st.session_state.micro_show_markers = st.checkbox("Mikrolage: Distanzen anzeigen (1–6)", value=bool(st.session_state.micro_show_markers))
+    card_end()
 
-    st.markdown("<hr/>", unsafe_allow_html=True)
-    st.markdown("<div class='h2'>Karten-Vorschau</div>", unsafe_allow_html=True)
-    st.markdown("<div class='small-muted'>Vorschau entspricht der PowerPoint (Hybrid-Karte).</div>", unsafe_allow_html=True)
+    card_start("Karten-Vorschau", "Vorschau entspricht der PowerPoint (Hybrid-Karte).")
 
     try:
         lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
@@ -1237,8 +1285,12 @@ if st.session_state.step == 1:
             st.image(mi, use_container_width=True)
     except Exception as e:
         st.error(f"Karten-Vorschau nicht möglich: {e}")
+    card_end()
 
-    st.markdown("<div class='small-muted'>Wenn fertig: klicke oben auf <b>2) Tabelle</b>.</div>", unsafe_allow_html=True)
+    nav1, nav2 = st.columns([1, 1], gap="large")
+    with nav2:
+        if st.button("Weiter zu Schritt 2 →", use_container_width=True):
+            set_step(2)
 
 # ============================================================
 # Step 2 — Tabelle / Eckdaten (Kürzel) + BGF o.i./u.i. + GRZ/GFZ + Preview + freie Fußnote
@@ -1249,31 +1301,40 @@ ss_init("site_coverage_m2", 0.0)      # Grundfläche (überbaute Fläche)
 ss_init("gross_floor_area_m2", 0.0)   # Geschossfläche (für GFZ)
 ss_init("free_footnote", "")          # frei editierbar
 
-# Nutzungszeilen: Code, Bezeichnung, BGF o.i., BGF u.i., NF, Anzahl, Abrechnungstyp, Ansatz, Marker
-ss_init("usage_rows", [
-    {"code": "WE",  "label": "Wohnen",             "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
-    {"code": "GE",  "label": "Gewerbe",            "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_m2",      "rate": 0.0, "marker": ""},
-    {"code": "Zi",  "label": "Zimmer",             "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
-    {"code": "EH",  "label": "Einheiten",          "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
-    {"code": "APP", "label": "Apartments",         "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
-    {"code": "ST",  "label": "Stellplätze o.i.",   "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
-    {"code": "ST",  "label": "Stellplätze u.i.",   "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
-    {"code": "GA",  "label": "Garagen",            "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
-])
+# Nutzungen: erst auswählen, dann Eingaben anzeigen
+UNIT_PRESETS = [
+    {"id": "WE", "code": "WE", "label": "Wohnen"},
+    {"id": "GE", "code": "GE", "label": "Gewerbe"},
+    {"id": "Zi", "code": "Zi", "label": "Zimmer"},
+    {"id": "EH", "code": "EH", "label": "Einheiten"},
+    {"id": "APP", "code": "APP", "label": "Apartments"},
+    {"id": "ST_oi", "code": "ST", "label": "Stellplätze o.i."},
+    {"id": "ST_ui", "code": "ST", "label": "Stellplätze u.i."},
+    {"id": "GA", "code": "GA", "label": "Garagen"},
+]
 
-CODES = ["WE", "GE", "Zi", "EH", "ST", "GA", "APP"]
+ss_init("active_units", ["WE", "GE"])
+ss_init(
+    "unit_data",
+    {
+        u["id"]: {
+            "code": u["code"],
+            "label": u["label"],
+            "bgf_oi": 0.0,
+            "bgf_ui": 0.0,
+            "nf": 0.0,
+            "qty": 0,
+            "bill": "pro_einheit" if u["id"] != "GE" else "pro_m2",
+            "rate": 0.0,
+            "marker": "",
+        }
+        for u in UNIT_PRESETS
+    },
+)
+
 BILLING = {
     "pro_einheit": "NM pro Einheit/Monat (€)",
     "pro_m2": "NM pro m²/Monat (€)",
-}
-CODE_LABELS = {
-    "WE": "Wohnung",
-    "GE": "Gewerbe",
-    "Zi": "Zimmer",
-    "EH": "Einheit",
-    "ST": "Stellplatz",
-    "GA": "Garage",
-    "APP": "Apartment",
 }
 
 def compute_row(row: dict) -> dict:
@@ -1322,7 +1383,12 @@ def build_table_rows_kurzeln() -> Tuple[List[List[str]], Dict[str, float]]:
         "NME p.a."
     ]
 
-    computed = [compute_row(r) for r in (st.session_state.usage_rows or [])]
+    active_rows = []
+    for unit_id in st.session_state.active_units:
+        row = st.session_state.unit_data.get(unit_id)
+        if row:
+            active_rows.append(row)
+    computed = [compute_row(r) for r in active_rows]
 
     sum_bgf_oi = sum(x["bgf_oi"] for x in computed)
     sum_bgf_ui = sum(x["bgf_ui"] for x in computed)
@@ -1377,12 +1443,11 @@ def ratio_str(v: float) -> str:
     return f"{v:.2f}".replace(".", ",")
 
 if st.session_state.step == 2:
-    st.markdown("<div class='h2'>2) Tabelle / Eckdaten (Kürzel)</div>", unsafe_allow_html=True)
+    card_start("2) Tabelle / Eckdaten (Kürzel)", "Einheiten auswählen und nur die relevanten Eingaben anzeigen.")
     st.markdown("<div class='small-muted'>WE / GE / Zi / EH / ST (o.i./u.i.) / GA / APP frei kombinierbar. BGF getrennt nach o.i. / u.i. möglich.</div>", unsafe_allow_html=True)
+    card_end()
 
-    st.markdown("<hr/>", unsafe_allow_html=True)
-    st.markdown("<div class='h2'>Grundstück / Kennzahlen</div>", unsafe_allow_html=True)
-
+    card_start("Grundstück / Kennzahlen", "Basiswerte für GRZ/GFZ und Grundstücksangaben.")
     g1, g2, g3 = st.columns(3, gap="large")
     with g1:
         st.session_state.site_area_m2 = st.number_input("Grundstücksfläche (m²)", 0.0, value=float(st.session_state.site_area_m2))
@@ -1401,61 +1466,97 @@ if st.session_state.step == 2:
         st.metric("GFZ", ratio_str(gfz))
     with k3:
         st.metric("Grundstück", area(st.session_state.site_area_m2, 0) if st.session_state.site_area_m2 else "—")
+    card_end()
 
-    st.markdown("<hr/>", unsafe_allow_html=True)
-    st.markdown("<div class='h2'>Nutzungen / Positionen</div>", unsafe_allow_html=True)
+    card_start("Einheiten auswählen", "Bitte zuerst die benötigten Einheiten aktivieren. Nur aktivierte Einheiten werden angezeigt und berechnet.")
+    selected = []
+    cols = st.columns(4, gap="small")
+    for idx, unit in enumerate(UNIT_PRESETS):
+        with cols[idx % 4]:
+            is_checked = unit["id"] in st.session_state.active_units
+            checked = st.checkbox(f"{unit['code']} – {unit['label']}", value=is_checked, key=f"sel_{unit['id']}")
+            if checked:
+                selected.append(unit["id"])
+    st.session_state.active_units = selected
+    card_end()
 
-    b1, b2 = st.columns([1, 1], gap="large")
-    with b1:
-        if st.button("➕ Position hinzufügen", use_container_width=True):
-            st.session_state.usage_rows.append({"code": "WE", "label": CODE_LABELS["WE"], "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""})
-            st.rerun()
-    with b2:
-        if st.button("🧹 Alle Positionen leeren", use_container_width=True):
-            st.session_state.usage_rows = []
-            st.rerun()
+    card_start("Eingaben je Einheit", "Parameter je Nutzung. Nur aktive Einheiten werden angezeigt.")
+    if not st.session_state.active_units:
+        st.markdown("<div class='small-muted'>Bitte mindestens eine Einheit auswählen.</div>", unsafe_allow_html=True)
+    else:
+        for unit_id in st.session_state.active_units:
+            row = st.session_state.unit_data.get(unit_id, {})
+            st.markdown(f"<div class='small-muted'><b>{row.get('code','')} – {row.get('label','')}</b></div>", unsafe_allow_html=True)
 
-    for i, row in enumerate(list(st.session_state.usage_rows)):
-        st.markdown(f"<div class='small-muted'><b>Position {i+1}</b></div>", unsafe_allow_html=True)
+            d1, d2, d3, d4 = st.columns([1, 1, 1, 1], gap="large")
+            with d1:
+                row["bgf_oi"] = st.number_input("BGF o.i. (m²)", 0.0, value=float(row.get("bgf_oi", 0.0)), key=f"bgfoi_{unit_id}")
+            with d2:
+                row["bgf_ui"] = st.number_input("BGF u.i. (m²)", 0.0, value=float(row.get("bgf_ui", 0.0)), key=f"bgfui_{unit_id}")
+            with d3:
+                row["nf"] = st.number_input("NF (m²)", 0.0, value=float(row.get("nf", 0.0)), key=f"nf_{unit_id}")
+            with d4:
+                row["qty"] = st.number_input("Anzahl", 0, value=int(row.get("qty", 0)), key=f"qty_{unit_id}")
 
-        c1, c2, c3, c4 = st.columns([0.7, 1.6, 1.0, 0.7], gap="large")
-        with c1:
-            code_val = row.get("code", "WE")
-            row["code"] = st.selectbox("Kürzel", CODES, index=CODES.index(code_val) if code_val in CODES else 0, key=f"code_{i}")
-        with c2:
-            fixed_label = CODE_LABELS.get(row["code"], row.get("label", ""))
-            row["label"] = fixed_label
-            st.text_input("Bezeichnung", value=fixed_label, key=f"label_{i}", disabled=True)
-        with c3:
-            row["marker"] = st.text_input("Marker (optional, z.B. * / **)", value=row.get("marker", ""), key=f"marker_{i}")
-        with c4:
-            if st.button("🗑️", key=f"del_{i}"):
-                st.session_state.usage_rows.pop(i)
-                st.rerun()
+            e1, e2, e3 = st.columns([1, 1, 1], gap="large")
+            with e1:
+                bill_val = row.get("bill", "pro_einheit")
+                row["bill"] = st.selectbox(
+                    "Abrechnung",
+                    list(BILLING.keys()),
+                    index=list(BILLING.keys()).index(bill_val) if bill_val in BILLING else 0,
+                    format_func=lambda k: BILLING[k],
+                    key=f"bill_{unit_id}",
+                )
+            with e2:
+                row["rate"] = st.number_input(BILLING.get(row["bill"], "Ansatz"), 0.0, value=float(row.get("rate", 0.0)), key=f"rate_{unit_id}")
+            with e3:
+                row["marker"] = st.text_input("Marker (optional, z.B. * / **)", value=row.get("marker", ""), key=f"marker_{unit_id}")
 
-        d1, d2, d3, d4 = st.columns([1, 1, 1, 1], gap="large")
-        with d1:
-            row["bgf_oi"] = st.number_input("BGF o.i. (m²)", 0.0, value=float(row.get("bgf_oi", 0.0)), key=f"bgfoi_{i}")
-        with d2:
-            row["bgf_ui"] = st.number_input("BGF u.i. (m²)", 0.0, value=float(row.get("bgf_ui", 0.0)), key=f"bgfui_{i}")
-        with d3:
-            row["nf"] = st.number_input("NF (m²)", 0.0, value=float(row.get("nf", 0.0)), key=f"nf_{i}")
-        with d4:
-            row["qty"] = st.number_input("Anzahl", 0, value=int(row.get("qty", 0)), key=f"qty_{i}")
+            st.session_state.unit_data[unit_id] = row
+            st.markdown("<hr/>", unsafe_allow_html=True)
+    card_end()
 
-        e1, e2 = st.columns([1, 1], gap="large")
-        with e1:
-            bill_val = row.get("bill", "pro_einheit")
-            row["bill"] = st.selectbox("Abrechnung", list(BILLING.keys()),
-                                       index=list(BILLING.keys()).index(bill_val) if bill_val in BILLING else 0,
-                                       format_func=lambda k: BILLING[k], key=f"bill_{i}")
-        with e2:
-            row["rate"] = st.number_input(BILLING.get(row["bill"], "Ansatz"), 0.0, value=float(row.get("rate", 0.0)), key=f"rate_{i}")
+    card_start("Musterwerte für Demo", "Erzeugt plausible Zufallswerte für alle aktivierten Einheiten.")
+    if st.button("Muster erstellen", use_container_width=True):
+        for unit_id in st.session_state.active_units:
+            row = st.session_state.unit_data.get(unit_id, {})
+            if unit_id == "WE":
+                row.update({"qty": random.randint(20, 80), "nf": random.uniform(1200, 4200), "bgf_oi": random.uniform(1400, 4800), "bgf_ui": random.uniform(0, 350)})
+                row["bill"] = "pro_m2"
+                row["rate"] = random.uniform(12, 19)
+            elif unit_id == "GE":
+                row.update({"qty": random.randint(2, 8), "nf": random.uniform(600, 1800), "bgf_oi": random.uniform(700, 2100), "bgf_ui": random.uniform(0, 250)})
+                row["bill"] = "pro_m2"
+                row["rate"] = random.uniform(14, 24)
+            elif unit_id == "Zi":
+                row.update({"qty": random.randint(80, 180), "nf": random.uniform(2000, 5200), "bgf_oi": random.uniform(2400, 6000), "bgf_ui": random.uniform(0, 300)})
+                row["bill"] = "pro_einheit"
+                row["rate"] = random.uniform(380, 560)
+            elif unit_id == "EH":
+                row.update({"qty": random.randint(6, 20), "nf": random.uniform(800, 2200), "bgf_oi": random.uniform(900, 2600), "bgf_ui": random.uniform(0, 250)})
+                row["bill"] = "pro_einheit"
+                row["rate"] = random.uniform(1200, 2200)
+            elif unit_id == "APP":
+                row.update({"qty": random.randint(30, 110), "nf": random.uniform(900, 2600), "bgf_oi": random.uniform(1100, 2900), "bgf_ui": random.uniform(0, 220)})
+                row["bill"] = "pro_einheit"
+                row["rate"] = random.uniform(420, 680)
+            elif unit_id == "ST_oi":
+                row.update({"qty": random.randint(20, 90), "nf": 0.0, "bgf_oi": random.uniform(60, 220), "bgf_ui": 0.0})
+            elif unit_id == "ST_ui":
+                row.update({"qty": random.randint(20, 90), "nf": 0.0, "bgf_oi": 0.0, "bgf_ui": random.uniform(60, 220)})
+                row["bill"] = "pro_einheit"
+                row["rate"] = random.uniform(55, 95)
+            elif unit_id == "GA":
+                row.update({"qty": random.randint(6, 30), "nf": 0.0, "bgf_oi": random.uniform(120, 380), "bgf_ui": 0.0})
+                row["bill"] = "pro_einheit"
+                row["rate"] = random.uniform(70, 130)
+            row["marker"] = row.get("marker", "")
+            st.session_state.unit_data[unit_id] = row
+        st.rerun()
+    card_end()
 
-        st.session_state.usage_rows[i] = row
-        st.markdown("<hr/>", unsafe_allow_html=True)
-
-    st.markdown("<div class='h2'>Preview: Tabelle / Rechnung</div>", unsafe_allow_html=True)
+    card_start("Preview: Tabelle / Rechnung", "Nur aktivierte Einheiten werden berücksichtigt.")
     rows, totals = build_table_rows_kurzeln()
 
     kk1, kk2, kk3, kk4 = st.columns(4, gap="large")
@@ -1472,13 +1573,19 @@ if st.session_state.step == 2:
     body = rows[1:]
     table_as_dicts = [dict(zip(header, r + [""] * (len(header) - len(r)))) for r in body]
     st.dataframe(table_as_dicts, use_container_width=True, hide_index=True)
+    card_end()
 
-    st.markdown("<div class='h2' style='margin-top:12px;'>Freie Fußnote</div>", unsafe_allow_html=True)
+    card_start("Freie Fußnote", "Optionaler Zusatz für die Tabelle.")
     st.session_state.free_footnote = st.text_area("Fußnote(n) (frei)", value=st.session_state.free_footnote, height=90)
-    if (st.session_state.free_footnote or "").strip():
-        st.markdown(f"<div class='small-muted'>Fußnote: {st.session_state.free_footnote.strip()}</div>", unsafe_allow_html=True)
+    card_end()
 
-    st.markdown("<div class='small-muted' style='margin-top:10px;'>Wenn fertig: klicke oben auf <b>3) Bilder</b>.</div>", unsafe_allow_html=True)
+    nav1, nav2 = st.columns([1, 1], gap="large")
+    with nav1:
+        if st.button("← Zurück zu Schritt 1", use_container_width=True):
+            set_step(1)
+    with nav2:
+        if st.button("Weiter zu Schritt 3 →", use_container_width=True):
+            set_step(3)
 
 # ============================================================
 # Step 3 — Uploads + Titel-Auswahl
@@ -1511,6 +1618,7 @@ ss_init("flurkarte", None)
 ss_init("bauten_imgs", [])
 ss_init("floorplans", [])
 ss_init("gallery_title_choice", "Bilder aktueller Bautenstand")
+ss_init("bautenstand_text", "Aktueller Bautenstand")
 
 TITLE_CHOICES = [
     "Bilder aktueller Bautenstand",
@@ -1522,16 +1630,17 @@ TITLE_CHOICES = [
 ]
 
 if st.session_state.step == 3:
-    st.markdown("<div class='h2'>3) Bilder Upload</div>", unsafe_allow_html=True)
-    st.markdown("<div class='small-muted'>Uploads werden nicht als Vorschau angezeigt – nur Dateinamen.</div>", unsafe_allow_html=True)
+    card_start("3) Bilder & Medien", "Uploads werden nicht als Vorschau angezeigt – nur Dateinamen.")
 
     st.session_state.gallery_title_choice = st.selectbox(
         "Titel für diese Bildstrecke (Bautenstand/Objektbilder)",
         TITLE_CHOICES,
         index=TITLE_CHOICES.index(st.session_state.gallery_title_choice) if st.session_state.gallery_title_choice in TITLE_CHOICES else 0,
     )
-    st.markdown("<hr/>", unsafe_allow_html=True)
+    st.session_state.bautenstand_text = st.text_input("Bautenstand (frei editierbar)", value=st.session_state.bautenstand_text)
+    card_end()
 
+    card_start("Uploads", "Dateien für Exposé und Visualisierungen.")
     upA, upB = st.columns([1.05, 1.0], gap="large")
     with upA:
         deckbild = st.file_uploader("Deckblatt-Bild", ["png", "jpg", "jpeg"], key="deck")
@@ -1562,6 +1671,7 @@ if st.session_state.step == 3:
         )
         show_filenames(bauten_imgs or [], "Bilderstrecke")
         show_filenames(floorplans or [], "Grundrisse")
+    card_end()
 
     st.session_state.deckbild = deckbild
     st.session_state.visu_imgs = visu_imgs or []
@@ -1569,7 +1679,13 @@ if st.session_state.step == 3:
     st.session_state.bauten_imgs = bauten_imgs or []
     st.session_state.floorplans = floorplans or []
 
-    st.markdown("<div class='small-muted' style='margin-top:10px;'>Wenn fertig: klicke oben auf <b>4) Export</b>.</div>", unsafe_allow_html=True)
+    nav1, nav2 = st.columns([1, 1], gap="large")
+    with nav1:
+        if st.button("← Zurück zu Schritt 2", use_container_width=True):
+            set_step(2)
+    with nav2:
+        if st.button("Weiter zu Schritt 4 →", use_container_width=True):
+            set_step(4)
 
 # ============================================================
 # PPTX BUILD — HELPERS
@@ -1662,7 +1778,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     TOP_H = 1.05
 
     # ✅ Einheitliche Ränder (links/rechts/oben/unten konsistent)
-    M = 0.45
+    M = 0.35
     CONTENT_X = M
     RIGHT_MARGIN = M
     CONTENT_W = W - CONTENT_X - RIGHT_MARGIN
@@ -2042,7 +2158,10 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 add_picture(sN, batch[i], x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
     if bauten_imgs:
-        gallery_construction(st.session_state.get("gallery_title_choice", "Bilder aktueller Bautenstand"), bauten_imgs)
+        construction_title = (st.session_state.get("bautenstand_text") or "").strip()
+        if not construction_title:
+            construction_title = st.session_state.get("gallery_title_choice", "Bilder aktueller Bautenstand")
+        gallery_construction(construction_title, bauten_imgs)
 
     if deck_buf or all_visus:
         gallery_visuals_hero("Visualisierungen", deck_buf, all_visus)
@@ -2078,7 +2197,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     s_last = prs.slides.add_slide(prs.slide_layouts[6])
     header2(s_last, "Investor / Organigramm", f"{company_name}")
 
-    M2 = 0.45
+    M2 = M
     full_w = W - 2 * M2
     content_y = 1.30
     content_h = 6.05
@@ -2143,42 +2262,26 @@ def build_pptx() -> Tuple[BytesIO, str]:
 # Step 4 — Export
 # ============================================================
 if st.session_state.step == 4:
-    st.markdown("<div class='h2'>4) Export</div>", unsafe_allow_html=True)
-    st.markdown("<div class='small-muted'>Erstellt die PowerPoint und bietet sie direkt als Download an.</div>", unsafe_allow_html=True)
-
+    card_start("4) Export", "Erstellt die PowerPoint und bietet sie direkt als Download an.")
     cL, cR = st.columns([1.2, 1.0], gap="large")
     with cL:
         if st.button("📥 PowerPoint erstellen", use_container_width=True):
-            prog = st.progress(0, text="Initialisiere Export …")
+            prog = st.progress(0, text="Export wird vorbereitet …")
             try:
-                status_ctx = None
-                try:
-                    status_ctx = st.status("Export läuft …", expanded=True)
-                    status_ctx.update(state="running")
-                    status_ctx.write("Daten prüfen …")
-                except Exception:
-                    status_ctx = None
-
-                prog.progress(15, text="Daten prüfen …")
+                prog.progress(20, text="Daten werden geprüft …")
                 time.sleep(0.05)
 
-                prog.progress(35, text="Inhalte generieren (Texte/Tabellen) …")
-                if status_ctx: status_ctx.write("Inhalte generieren (Texte/Tabellen) …")
+                prog.progress(45, text="Inhalte werden aufgebaut …")
                 time.sleep(0.05)
 
-                prog.progress(55, text="Karten rendern …")
-                if status_ctx: status_ctx.write("Karten rendern …")
+                prog.progress(65, text="Karten werden vorbereitet …")
                 time.sleep(0.05)
 
-                prog.progress(75, text="PowerPoint bauen …")
-                if status_ctx: status_ctx.write("PowerPoint bauen …")
+                prog.progress(85, text="PowerPoint wird erstellt …")
 
                 pptx_bytes, fname = build_pptx()
 
                 prog.progress(100, text="Fertig ✅")
-                if status_ctx:
-                    status_ctx.update(label="Export fertig ✅", state="complete", expanded=False)
-
                 st.success("PowerPoint erstellt.")
                 st.download_button(
                     "⬇️ Exposé (PPTX) herunterladen",
@@ -2189,11 +2292,6 @@ if st.session_state.step == 4:
                 )
             except Exception as e:
                 prog.empty()
-                try:
-                    if status_ctx:
-                        status_ctx.update(label="Export fehlgeschlagen", state="error", expanded=True)
-                except Exception:
-                    pass
                 st.error(f"Erstellung fehlgeschlagen: {e}")
 
     with cR:
@@ -2202,5 +2300,11 @@ if st.session_state.step == 4:
             "Wenn Karten nicht verfügbar sind, wird automatisch ein Platzhalterbild genutzt.</div>",
             unsafe_allow_html=True,
         )
+    card_end()
+
+    nav1, nav2 = st.columns([1, 1], gap="large")
+    with nav1:
+        if st.button("← Zurück zu Schritt 3", use_container_width=True):
+            set_step(3)
 
 st.markdown("</div>", unsafe_allow_html=True)
