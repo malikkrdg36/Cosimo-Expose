@@ -315,13 +315,11 @@ NBSP = "\u00A0"
 # ENV / API  (Streamlit Secrets FIRST)
 # ============================================================
 def get_secret(name: str) -> str:
-    # Streamlit Cloud: st.secrets
     v = ""
     try:
         v = str(st.secrets.get(name, "")).strip()
     except Exception:
         v = ""
-    # Local fallback: ENV
     if not v:
         v = (os.getenv(name) or "").strip()
     return v
@@ -337,7 +335,6 @@ if not GMAPS_KEY:
     st.stop()
 
 client = OpenAI(api_key=OPENAI_KEY)
-
 
 # ============================================================
 # ✅ PPTX COLORS
@@ -527,29 +524,13 @@ def sanitize_ai(text: str, max_chars: int = 1600) -> str:
 def safe_div(a: float, b: float) -> float:
     return 0.0 if not b else float(a) / float(b)
 
-def nme_from_units(units: int, nm_per_unit_month: float) -> float:
-    return float(units) * float(nm_per_unit_month) * 12.0 if units and nm_per_unit_month else 0.0
-
-def nme_from_area(area_m2: float, nm_per_m2_month: float) -> float:
-    return float(area_m2) * float(nm_per_m2_month) * 12.0 if area_m2 and nm_per_m2_month else 0.0
-
-def nme_from_parking(spots: int, nm_per_spot_month: float) -> float:
-    return float(spots) * float(nm_per_spot_month) * 12.0 if spots and nm_per_spot_month else 0.0
-
 # ============================================================
-# ADDRESS HELPERS
+# ADDRESS HELPERS  (Hausnummer ist in "street_full" enthalten)
 # ============================================================
-def include_house(where: str, show_house_on: List[str]) -> bool:
-    return where in (show_house_on or [])
-
-def build_address(street_name: str, house_no: str, include_house_flag: bool) -> str:
-    if include_house_flag and str(house_no).strip():
-        return f"{street_name.strip()}{NBSP}{house_no.strip()}"
-    return street_name.strip()
-
-def full_address_for_maps(street_name: str, house_no: str, city: str) -> str:
-    street = f"{street_name.strip()} {house_no.strip()}".strip()
-    return f"{street}, {city.strip()}"
+def full_address_for_maps(street_full: str, city: str) -> str:
+    street_full = (street_full or "").strip()
+    city = (city or "").strip()
+    return f"{street_full}, {city}".strip().strip(",")
 
 # ============================================================
 # GOOGLE MAPS HELPERS (Deutsch)
@@ -655,7 +636,8 @@ def pick_pois_for_macro(lat: float, lng: float) -> List[Dict]:
         p = c["p"]
         label = label_from_types(p.get("types", []), c["fallback_label"])
         enriched.append(
-            {"label": label, "name": normalize_place_name(p.get("name")), "lat": p.get("lat"), "lng": p.get("lng"), "distance_m": dists[i]["distance_m"] if i < len(dists) else None}
+            {"label": label, "name": normalize_place_name(p.get("name")), "lat": p.get("lat"), "lng": p.get("lng"),
+             "distance_m": dists[i]["distance_m"] if i < len(dists) else None}
         )
     enriched.sort(key=lambda x: (x["distance_m"] is None, x["distance_m"] if x["distance_m"] is not None else 10**12))
     return enriched[:6]
@@ -671,7 +653,8 @@ def pick_pois_for_micro(lat: float, lng: float) -> List[Dict]:
         out = []
         for i, p in enumerate(pl):
             real_label = label_from_types(p.get("types", []), label)
-            out.append({"name": normalize_place_name(p["name"]), "lat": p.get("lat"), "lng": p.get("lng"), "distance_m": d[i]["distance_m"] if i < len(d) else None, "label": real_label})
+            out.append({"name": normalize_place_name(p["name"]), "lat": p.get("lat"), "lng": p.get("lng"),
+                        "distance_m": d[i]["distance_m"] if i < len(d) else None, "label": real_label})
         out.sort(key=lambda x: (x["distance_m"] is None, x["distance_m"] if x["distance_m"] is not None else 10**12))
         return out
 
@@ -681,29 +664,6 @@ def pick_pois_for_micro(lat: float, lng: float) -> List[Dict]:
     flat += dist_list(ho, "Hotel", "driving")
     flat.sort(key=lambda x: (x["distance_m"] is None, x["distance_m"] if x["distance_m"] is not None else 10**12))
     return flat[:6]
-
-# ✅ FIX: Backward-compat alias (falls irgendwo noch pick_pois(...) aufgerufen wird)
-def pick_pois(*args, **kwargs) -> List[Dict]:
-    """
-    Kompatibilitäts-Funktion, falls im Code noch pick_pois(...) statt pick_pois_for_macro/micro aufgerufen wird.
-    Unterstützt u.a.:
-      - pick_pois(lat, lng)
-      - pick_pois(lat, lng, "macro"|"micro")
-      - pick_pois(lat, lng, scope="micro")
-    """
-    if len(args) < 2:
-        return []
-    lat = float(args[0])
-    lng = float(args[1])
-
-    scope = kwargs.get("scope", None) or kwargs.get("mode", None)
-    if scope is None and len(args) >= 3:
-        scope = args[2]
-
-    scope = str(scope).lower() if scope is not None else "macro"
-    if "mic" in scope:
-        return pick_pois_for_micro(lat, lng)
-    return pick_pois_for_macro(lat, lng)
 
 def gmaps_static_image(center: str, zoom: int, size="640x360", scale=2, maptype="hybrid") -> BytesIO:
     url = "https://maps.googleapis.com/maps/api/staticmap"
@@ -785,11 +745,6 @@ def overlay_markers_on_static_map(
     show_poi_badges: bool = True,
     project_color=(224, 5, 24, 255),
 ) -> BytesIO:
-    """
-    ✅ Zielscheibe (Standort) wird IMMER gezeichnet.
-    ✅ Distanzpunkte/Nummern nur, wenn show_poi_badges=True.
-    ✅ FIX: Zahlen sind 1 Nummer kleiner + exakt zentriert im Kreis (anchor="mm").
-    """
     base_img_bytes.seek(0)
     img = PILImage.open(base_img_bytes).convert("RGBA")
     W, H = img.size
@@ -802,7 +757,6 @@ def overlay_markers_on_static_map(
         return (xw - tlx, yw - tly)
 
     draw = ImageDraw.Draw(img)
-    # ✅ 1 Nummer kleiner als vorher (48 -> 44)
     try:
         font = ImageFont.truetype("Arial.ttf", 44)
     except Exception:
@@ -825,34 +779,26 @@ def overlay_markers_on_static_map(
         return out
 
     def draw_centered_text(x, y, text, fill, shadow=False):
-        # Pillow anchor="mm" => middle/middle (perfekt im Kreis)
         try:
             if shadow:
                 draw.text((x + 2, y + 2), text, fill=(0, 0, 0, 110), font=font, anchor="mm")
             draw.text((x, y), text, fill=fill, font=font, anchor="mm")
         except TypeError:
-            # Fallback falls anchor nicht unterstützt
             bbox = draw.textbbox((0, 0), text, font=font)
             tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
             if shadow:
                 draw.text((x - tw / 2 + 2, y - th / 2 + 2), text, fill=(0, 0, 0, 110), font=font)
             draw.text((x - tw / 2, y - th / 2), text, fill=fill, font=font)
 
-    # POI-Badges (1–6)
     badge_r = 30
     for i, p in enumerate((pois or [])[:6], start=1):
         plat, plng = p.get("lat"), p.get("lng")
         if plat is None or plng is None:
             continue
         x, y = world_to_img(plat, plng)
-
-        # weißer Halo
         draw.ellipse((x - (badge_r + 10), y - (badge_r + 10), x + (badge_r + 10), y + (badge_r + 10)), fill=(255, 255, 255, 235))
-        # roter Kreis
         draw.ellipse((x - badge_r, y - badge_r, x + badge_r, y + badge_r), fill=RED)
-
-        txt = str(i)
-        draw_centered_text(x, y, txt, fill=(255, 255, 255, 255), shadow=True)
+        draw_centered_text(x, y, str(i), fill=(255, 255, 255, 255), shadow=True)
 
     out = BytesIO()
     img.save(out, format="PNG")
@@ -860,9 +806,6 @@ def overlay_markers_on_static_map(
     return out
 
 def try_build_map_with_fallback(lat: float, lng: float, zoom: int, pois: List[Dict], show_distances: bool) -> BytesIO:
-    """
-    ✅ Wenn show_distances=False: trotzdem Zielscheibe (Standort) anzeigen.
-    """
     try:
         base = gmaps_static_image(center=f"{lat},{lng}", zoom=zoom, maptype="hybrid")
         return overlay_markers_on_static_map(
@@ -1007,7 +950,6 @@ def _set_shape_fill_transparency(shape, alpha: float):
     try:
         a = int(max(0.0, min(1.0, float(alpha))) * 100000)
         spPr = shape._element.spPr
-        rgb = None
         try:
             rgb = shape.fill.fore_color.rgb
         except Exception:
@@ -1082,7 +1024,8 @@ def add_table(
     n_cols = max(len(r) for r in rows)
     tbl = slide.shapes.add_table(n_rows, n_cols, Inches(x), Inches(y), Inches(w), Inches(h)).table
 
-    props = [0.18, 0.12, 0.12, 0.09, 0.13, 0.12, 0.12, 0.12]
+    # Spaltenbreiten (bankfähig, ohne Umbrüche)
+    props = [0.20, 0.09, 0.09, 0.10, 0.09, 0.07, 0.11, 0.10, 0.08, 0.07]
     for i in range(n_cols):
         p = props[i] if i < len(props) else 1.0 / n_cols
         tbl.columns[i].width = Inches(w * p)
@@ -1107,7 +1050,7 @@ def add_table(
             p.alignment = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT
             run = p.add_run()
             run.text = str(rows[r][c]) if c < len(rows[r]) else ""
-            run.font.size = Pt(8.2 if r == 0 else 8.4)
+            run.font.size = Pt(8.0 if r == 0 else 8.2)
             is_total = (rows[r][0] == "Summe") if r < len(rows) else False
             run.font.bold = True if (r == 0 or is_total) else False
             run.font.color.rgb = header_text if r == 0 else text_color
@@ -1248,19 +1191,21 @@ with nav[3]:
 st.markdown("<hr/>", unsafe_allow_html=True)
 
 # ============================================================
-# Step 1 — Adresse & Basis + Karten-Zoom + Marker-Schalter
+# Session init helper
 # ============================================================
 def ss_init(key, value):
     if key not in st.session_state:
         st.session_state[key] = value
 
+# ============================================================
+# Step 1 — Adresse & Basis + Karten-Zoom + Marker-Schalter
+# (Hausnummerfeld entfernt -> Straße inkl. Hausnummer)
+# ============================================================
 ss_init("expose_type", "Bank")
-ss_init("street_name", "Babelsberger Straße")
-ss_init("house_no", "30/32")
+ss_init("street_full", "Babelsberger Straße 30/32")
 ss_init("city", "Potsdam")
 ss_init("district", "Stadtmitte")
-ss_init("projektart", "Neubau Hotel und Apartments")
-ss_init("show_house_on", ["Deckblatt", "Eckdaten", "Makro", "Mikro", "Flurkarte", "Visualisierungen", "Grundriss"])
+ss_init("projektart", "Neubau – Mixed Use")
 
 ss_init("macro_zoom", 9)
 ss_init("micro_zoom", 17)
@@ -1276,23 +1221,15 @@ if st.session_state.step == 1:
     with topB:
         st.caption("")
 
-    a1, a2, a3, a4 = st.columns([1.35, 0.65, 1.0, 1.0], gap="large")
+    a1, a3, a4 = st.columns([1.55, 1.0, 1.0], gap="large")
     with a1:
-        st.session_state.street_name = st.text_input("Straße (ohne Hausnummer)", value=st.session_state.street_name)
-    with a2:
-        st.session_state.house_no = st.text_input("Hausnummer", value=st.session_state.house_no)
+        st.session_state.street_full = st.text_input("Straße inkl. Hausnummer", value=st.session_state.street_full)
     with a3:
         st.session_state.city = st.text_input("Stadt", value=st.session_state.city)
     with a4:
         st.session_state.district = st.text_input("Stadtteil/Bezirk", value=st.session_state.district)
 
     st.session_state.projektart = st.text_input("Projektart (Titel)", value=st.session_state.projektart)
-
-    st.session_state.show_house_on = st.multiselect(
-        "Hausnummer anzeigen auf…",
-        ["Deckblatt", "Eckdaten", "Makro", "Mikro", "Flurkarte", "Visualisierungen", "Grundriss"],
-        default=st.session_state.show_house_on,
-    )
 
     st.markdown("<hr/>", unsafe_allow_html=True)
     st.markdown("<div class='h2'>Karten-Einstellung</div>", unsafe_allow_html=True)
@@ -1315,7 +1252,7 @@ if st.session_state.step == 1:
     st.markdown("<div class='small-muted'>Vorschau entspricht der PowerPoint (Hybrid-Karte).</div>", unsafe_allow_html=True)
 
     try:
-        lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_name, st.session_state.house_no, st.session_state.city))
+        lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
         macro_pois = pick_pois_for_macro(lat, lng)
         micro_pois = pick_pois_for_micro(lat, lng)
 
@@ -1334,202 +1271,236 @@ if st.session_state.step == 1:
     st.markdown("<div class='small-muted'>Wenn fertig: klicke oben auf <b>2) Tabelle</b>.</div>", unsafe_allow_html=True)
 
 # ============================================================
-# Step 2 — Tabelle + Preview
+# Step 2 — Tabelle / Eckdaten (Kürzel) + BGF o.i./u.i. + GRZ/GFZ + Preview + freie Fußnote
+# (Nur pro Einheit & pro m² – kein Kaufpreis)
 # ============================================================
-ss_init("use_hotel", True)
-ss_init("hotel_bgf", 7391.0)
-ss_init("hotel_units", 208)
-ss_init("hotel_nf", 6302.0)
-ss_init("hotel_rent_per", 660.0)
+ss_init("site_area_m2", 0.0)          # Grundstücksfläche
+ss_init("site_coverage_m2", 0.0)      # Grundfläche (überbaute Fläche)
+ss_init("gross_floor_area_m2", 0.0)   # Geschossfläche (für GFZ)
+ss_init("free_footnote", "")          # frei editierbar
 
-ss_init("use_serviced", True)
-ss_init("serv_bgf", 4333.0)
-ss_init("serv_units", 114)
-ss_init("serv_nf", 3557.0)
-ss_init("serv_rent_per", 860.0)
+# Nutzungszeilen: Code, Bezeichnung, BGF o.i., BGF u.i., NF, Anzahl, Abrechnungstyp, Ansatz, Marker
+ss_init("usage_rows", [
+    {"code": "WE",  "label": "Wohnen",             "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
+    {"code": "GE",  "label": "Gewerbe",            "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_m2",      "rate": 0.0, "marker": ""},
+    {"code": "Zi",  "label": "Zimmer",             "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
+    {"code": "EH",  "label": "Einheiten",          "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
+    {"code": "APP", "label": "Apartments",         "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
+    {"code": "ST",  "label": "Stellplätze o.i.",   "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
+    {"code": "ST",  "label": "Stellplätze u.i.",   "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
+    {"code": "GA",  "label": "Garagen",            "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""},
+])
 
-ss_init("use_eg_gewerbe", True)
-ss_init("eg_bgf", 170.0)
-ss_init("eg_units", 1)
-ss_init("eg_nf", 150.0)
-ss_init("eg_rent_per_m2", 15.0)
+CODES = ["WE", "GE", "Zi", "EH", "ST", "GA", "APP"]
+BILLING = {
+    "pro_einheit": "NM pro Einheit/Monat (€)",
+    "pro_m2": "NM pro m²/Monat (€)",
+}
 
-ss_init("use_tg", True)
-ss_init("tg_hotel", 82)
-ss_init("tg_serv", 50)
-ss_init("tg_eg", 29)
-ss_init("tg_rent_per", 90.0)
+def compute_row(row: dict) -> dict:
+    code = (row.get("code") or "").strip()
+    label = (row.get("label") or "").strip()
+    bgf_oi = float(row.get("bgf_oi") or 0.0)
+    bgf_ui = float(row.get("bgf_ui") or 0.0)
+    nf = float(row.get("nf") or 0.0)
+    qty = int(row.get("qty") or 0)
+    bill = row.get("bill") or "pro_einheit"
+    rate = float(row.get("rate") or 0.0)
+    marker = (row.get("marker") or "").strip()
 
-ss_init("note_hotel_rented", True)
-ss_init("note_serv_rented", True)
-ss_init("note_eg_in_letting", True)
+    bgf_total = bgf_oi + bgf_ui
 
-def table_headers_no_wrap() -> List[str]:
-    hdr = ["Nutzung", "BGF (m²)", "NF (m²)", "Einheiten", "NM / Monat", "NM / Einheit", "NM / m²", "NME p.a."]
-    out = []
-    for htxt in hdr:
-        htxt = (htxt or "")
-        htxt = htxt.replace(" (m²)", f"{NBSP}(m²)")
-        htxt = htxt.replace(" / m²", f"{NBSP}/{NBSP}m²")
-        out.append(htxt)
-    return out
+    # Monatsnetto
+    if bill == "pro_m2":
+        nm_month = nf * rate if nf and rate else 0.0
+        nm_unit = (nm_month / qty) if qty else 0.0
+        nm_m2 = rate
+    else:  # pro_einheit
+        nm_month = qty * rate if qty and rate else 0.0
+        nm_unit = rate
+        nm_m2 = (nm_month / nf) if nf else 0.0
 
-def build_table_rows_full_ui() -> Tuple[List[List[str]], List[str], Dict[str, float]]:
-    sum_bgf = (st.session_state.hotel_bgf if st.session_state.use_hotel else 0) + (st.session_state.serv_bgf if st.session_state.use_serviced else 0) + (st.session_state.eg_bgf if st.session_state.use_eg_gewerbe else 0)
-    sum_nf = (st.session_state.hotel_nf if st.session_state.use_hotel else 0) + (st.session_state.serv_nf if st.session_state.use_serviced else 0) + (st.session_state.eg_nf if st.session_state.use_eg_gewerbe else 0)
+    nme_pa = nm_month * 12.0
 
-    tg_total = (st.session_state.tg_hotel + st.session_state.tg_serv + st.session_state.tg_eg) if st.session_state.use_tg else 0
+    return {
+        "code": code, "label": label, "marker": marker,
+        "bgf_oi": bgf_oi, "bgf_ui": bgf_ui, "bgf_total": bgf_total,
+        "nf": nf, "qty": qty, "bill": bill, "rate": rate,
+        "nm_month": nm_month, "nm_unit": nm_unit, "nm_m2": nm_m2, "nme_pa": nme_pa
+    }
 
-    total_month = 0.0
-    total_year = 0.0
+def build_table_rows_kurzeln() -> Tuple[List[List[str]], Dict[str, float]]:
+    header = [
+        "Kürzel / Nutzung",
+        "BGF o.i. (m²)",
+        "BGF u.i. (m²)",
+        "BGF ges. (m²)",
+        "NF (m²)",
+        "Anzahl",
+        "NM / Monat",
+        "NM / Einheit",
+        "NM / m²",
+        "NME p.a."
+    ]
 
-    if st.session_state.use_hotel:
-        total_month += float(st.session_state.hotel_units) * float(st.session_state.hotel_rent_per) if st.session_state.hotel_units and st.session_state.hotel_rent_per else 0.0
-        total_year += nme_from_units(st.session_state.hotel_units, st.session_state.hotel_rent_per)
-    if st.session_state.use_serviced:
-        total_month += float(st.session_state.serv_units) * float(st.session_state.serv_rent_per) if st.session_state.serv_units and st.session_state.serv_rent_per else 0.0
-        total_year += nme_from_units(st.session_state.serv_units, st.session_state.serv_rent_per)
-    if st.session_state.use_eg_gewerbe:
-        total_month += float(st.session_state.eg_nf) * float(st.session_state.eg_rent_per_m2) if st.session_state.eg_nf and st.session_state.eg_rent_per_m2 else 0.0
-        total_year += nme_from_area(st.session_state.eg_nf, st.session_state.eg_rent_per_m2)
-    if st.session_state.use_tg:
-        total_month += float(tg_total) * float(st.session_state.tg_rent_per) if tg_total and st.session_state.tg_rent_per else 0.0
-        total_year += nme_from_parking(tg_total, st.session_state.tg_rent_per)
+    computed = [compute_row(r) for r in (st.session_state.usage_rows or [])]
 
-    foot = []
-    rows = [table_headers_no_wrap()]
+    sum_bgf_oi = sum(x["bgf_oi"] for x in computed)
+    sum_bgf_ui = sum(x["bgf_ui"] for x in computed)
+    sum_bgf = sum(x["bgf_total"] for x in computed)
+    sum_nf = sum(x["nf"] for x in computed)
+    sum_nm_month = sum(x["nm_month"] for x in computed)
+    sum_nme = sum(x["nme_pa"] for x in computed)
 
-    def add_row(label, bgf, nf, units, nm_month, nm_unit, nm_m2, nme_pa):
+    rows = [header]
+    for x in computed:
+        name = f"{x['code']} – {x['label']}{x['marker']}"
         rows.append([
-            label,
-            area(bgf, 0) if bgf else "—",
-            area(nf, 0) if nf else "—",
-            str(units) if units else "—",
-            euro(nm_month, 0) if nm_month else "—",
-            euro(nm_unit, 0) if nm_unit else "—",
-            euro(nm_m2, 2) if nm_m2 else "—",
-            euro(nme_pa, 0) if nme_pa else "—",
+            name,
+            area(x["bgf_oi"], 0) if x["bgf_oi"] else "—",
+            area(x["bgf_ui"], 0) if x["bgf_ui"] else "—",
+            area(x["bgf_total"], 0) if x["bgf_total"] else "—",
+            area(x["nf"], 0) if x["nf"] else "—",
+            str(x["qty"]) if x["qty"] else "—",
+            euro(x["nm_month"], 0) if x["nm_month"] else "—",
+            euro(x["nm_unit"], 0) if x["nm_unit"] else "—",
+            euro(x["nm_m2"], 2) if x["nm_m2"] else "—",
+            euro(x["nme_pa"], 0) if x["nme_pa"] else "—",
         ])
 
-    if st.session_state.use_hotel:
-        nm_month = float(st.session_state.hotel_units) * float(st.session_state.hotel_rent_per) if st.session_state.hotel_units and st.session_state.hotel_rent_per else 0.0
-        nme_pa = nme_from_units(st.session_state.hotel_units, st.session_state.hotel_rent_per)
-        nm_per_unit = float(st.session_state.hotel_rent_per) if st.session_state.hotel_rent_per else 0.0
-        nm_per_m2 = safe_div(nm_month, float(st.session_state.hotel_nf)) if st.session_state.hotel_nf else 0.0
-        label = "Hotel" + ("*" if st.session_state.note_hotel_rented else "")
-        add_row(label, st.session_state.hotel_bgf, st.session_state.hotel_nf, st.session_state.hotel_units, nm_month, nm_per_unit, nm_per_m2, nme_pa)
-
-    if st.session_state.use_serviced:
-        nm_month = float(st.session_state.serv_units) * float(st.session_state.serv_rent_per) if st.session_state.serv_units and st.session_state.serv_rent_per else 0.0
-        nme_pa = nme_from_units(st.session_state.serv_units, st.session_state.serv_rent_per)
-        nm_per_unit = float(st.session_state.serv_rent_per) if st.session_state.serv_rent_per else 0.0
-        nm_per_m2 = safe_div(nm_month, float(st.session_state.serv_nf)) if st.session_state.serv_nf else 0.0
-        label = "Serviced Apartments" + ("*" if st.session_state.note_serv_rented else "")
-        add_row(label, st.session_state.serv_bgf, st.session_state.serv_nf, st.session_state.serv_units, nm_month, nm_per_unit, nm_per_m2, nme_pa)
-
-    if st.session_state.use_eg_gewerbe:
-        nm_month = float(st.session_state.eg_nf) * float(st.session_state.eg_rent_per_m2) if st.session_state.eg_nf and st.session_state.eg_rent_per_m2 else 0.0
-        nme_pa = nme_from_area(st.session_state.eg_nf, st.session_state.eg_rent_per_m2)
-        nm_per_unit = safe_div(nm_month, float(st.session_state.eg_units)) if st.session_state.eg_units else 0.0
-        nm_per_m2 = float(st.session_state.eg_rent_per_m2) if st.session_state.eg_rent_per_m2 else 0.0
-        label = "Gewerbe" + ("**" if st.session_state.note_eg_in_letting else "")
-        add_row(label, st.session_state.eg_bgf, st.session_state.eg_nf, st.session_state.eg_units, nm_month, nm_per_unit, nm_per_m2, nme_pa)
-
-    if st.session_state.use_tg:
-        def add_parking_row(name: str, spots: int):
-            nm_month = float(spots) * float(st.session_state.tg_rent_per) if spots and st.session_state.tg_rent_per else 0.0
-            nme_pa = nme_from_parking(spots, st.session_state.tg_rent_per)
-            rows.append([f"Stellplätze ({name})", "—", "—",
-                         str(spots) if spots else "—",
-                         euro(nm_month, 0) if nm_month else "—",
-                         euro(st.session_state.tg_rent_per, 0) if st.session_state.tg_rent_per else "—",
-                         "—",
-                         euro(nme_pa, 0) if nme_pa else "—"])
-        add_parking_row("Hotel", st.session_state.tg_hotel)
-        add_parking_row("Serviced", st.session_state.tg_serv)
-        add_parking_row("EG/sonst.", st.session_state.tg_eg)
-
-    nm_per_m2_total = safe_div(total_month, sum_nf) if sum_nf else 0.0
+    nm_m2_total = (sum_nm_month / sum_nf) if sum_nf else 0.0
     rows.append([
         "Summe",
+        area(sum_bgf_oi, 0) if sum_bgf_oi else "—",
+        area(sum_bgf_ui, 0) if sum_bgf_ui else "—",
         area(sum_bgf, 0) if sum_bgf else "—",
         area(sum_nf, 0) if sum_nf else "—",
         "",
-        euro(total_month, 0) if total_month else "—",
+        euro(sum_nm_month, 0) if sum_nm_month else "—",
         "",
-        euro(nm_per_m2_total, 2) if nm_per_m2_total else "—",
-        euro(total_year, 0) if total_year else "—",
+        euro(nm_m2_total, 2) if nm_m2_total else "—",
+        euro(sum_nme, 0) if sum_nme else "—",
     ])
 
-    if (st.session_state.note_hotel_rented and st.session_state.use_hotel) or (st.session_state.note_serv_rented and st.session_state.use_serviced):
-        foot.append("* vermietet")
-    if st.session_state.note_eg_in_letting and st.session_state.use_eg_gewerbe:
-        foot.append("** derzeit in Vermietung")
+    totals = {
+        "sum_bgf_oi": float(sum_bgf_oi),
+        "sum_bgf_ui": float(sum_bgf_ui),
+        "sum_bgf": float(sum_bgf),
+        "sum_nf": float(sum_nf),
+        "sum_nm_month": float(sum_nm_month),
+        "sum_nme": float(sum_nme),
+    }
+    return rows, totals
 
-    totals = {"sum_bgf": sum_bgf, "sum_nf": sum_nf, "total_month": total_month, "total_year": total_year, "tg_total": float(tg_total)}
-    return rows, foot, totals
+def ratio_str(v: float) -> str:
+    if v <= 0:
+        return "—"
+    return f"{v:.2f}".replace(".", ",")
 
 if st.session_state.step == 2:
-    st.markdown("<div class='h2'>2) Nutzung / Eckdaten</div>", unsafe_allow_html=True)
-
-    u1, u2, u3, u4 = st.columns(4, gap="large")
-
-    with u1:
-        st.session_state.use_hotel = st.checkbox("Hotel", value=st.session_state.use_hotel)
-        st.session_state.hotel_bgf = st.number_input("Hotel BGF (m²)", 0.0, value=float(st.session_state.hotel_bgf))
-        st.session_state.hotel_units = st.number_input("Hotel Einheiten (Zimmer)", 0, value=int(st.session_state.hotel_units))
-        st.session_state.hotel_nf = st.number_input("Hotel Nutzfläche (m²)", 0.0, value=float(st.session_state.hotel_nf))
-        st.session_state.hotel_rent_per = st.number_input("Hotel NM pro Zimmer/Monat (€)", 0.0, value=float(st.session_state.hotel_rent_per))
-
-    with u2:
-        st.session_state.use_serviced = st.checkbox("Serviced Apartments", value=st.session_state.use_serviced)
-        st.session_state.serv_bgf = st.number_input("Serv. App. BGF (m²)", 0.0, value=float(st.session_state.serv_bgf))
-        st.session_state.serv_units = st.number_input("Serv. App. Einheiten", 0, value=int(st.session_state.serv_units))
-        st.session_state.serv_nf = st.number_input("Serv. App. Nutzfläche (m²)", 0.0, value=float(st.session_state.serv_nf))
-        st.session_state.serv_rent_per = st.number_input("Serv. App. NM pro Einheit/Monat (€)", 0.0, value=float(st.session_state.serv_rent_per))
-
-    with u3:
-        st.session_state.use_eg_gewerbe = st.checkbox("EG-Gewerbe", value=st.session_state.use_eg_gewerbe)
-        st.session_state.eg_bgf = st.number_input("EG BGF (m²)", 0.0, value=float(st.session_state.eg_bgf))
-        st.session_state.eg_units = st.number_input("EG Einheiten (EH)", 0, value=int(st.session_state.eg_units))
-        st.session_state.eg_nf = st.number_input("EG Nutzfläche (m²)", 0.0, value=float(st.session_state.eg_nf))
-        st.session_state.eg_rent_per_m2 = st.number_input("EG NM pro m²/Monat (€)", 0.0, value=float(st.session_state.eg_rent_per_m2))
-
-    with u4:
-        st.session_state.use_tg = st.checkbox("Tiefgarage / Stellplätze", value=st.session_state.use_tg)
-        st.session_state.tg_hotel = st.number_input("TG Plätze (Hotel)", 0, value=int(st.session_state.tg_hotel))
-        st.session_state.tg_serv = st.number_input("TG Plätze (Serv. App.)", 0, value=int(st.session_state.tg_serv))
-        st.session_state.tg_eg = st.number_input("TG Plätze (EG/sonst.)", 0, value=int(st.session_state.tg_eg))
-        st.session_state.tg_rent_per = st.number_input("Stellplatz-Miete pro Platz/Monat (€)", 0.0, value=float(st.session_state.tg_rent_per))
+    st.markdown("<div class='h2'>2) Tabelle / Eckdaten (Kürzel)</div>", unsafe_allow_html=True)
+    st.markdown("<div class='small-muted'>WE / GE / Zi / EH / ST (o.i./u.i.) / GA / APP frei kombinierbar. BGF getrennt nach o.i. / u.i. möglich.</div>", unsafe_allow_html=True)
 
     st.markdown("<hr/>", unsafe_allow_html=True)
-    st.markdown("<div class='h2'>Preview: Tabelle / Rechnung</div>", unsafe_allow_html=True)
-    st.markdown("<div class='small-muted'>Die Tabelle wird live aus deinen Eingaben erzeugt – so siehst du alles, bevor du exportierst.</div>", unsafe_allow_html=True)
+    st.markdown("<div class='h2'>Grundstück / Kennzahlen</div>", unsafe_allow_html=True)
 
-    rows, foot, totals = build_table_rows_full_ui()
+    g1, g2, g3 = st.columns(3, gap="large")
+    with g1:
+        st.session_state.site_area_m2 = st.number_input("Grundstücksfläche (m²)", 0.0, value=float(st.session_state.site_area_m2))
+    with g2:
+        st.session_state.site_coverage_m2 = st.number_input("Grundfläche / überbaute Fläche (m²)", 0.0, value=float(st.session_state.site_coverage_m2))
+    with g3:
+        st.session_state.gross_floor_area_m2 = st.number_input("Geschossfläche (m²)", 0.0, value=float(st.session_state.gross_floor_area_m2))
 
-    k1, k2, k3, k4 = st.columns(4, gap="large")
+    grz = safe_div(st.session_state.site_coverage_m2, st.session_state.site_area_m2) if st.session_state.site_area_m2 else 0.0
+    gfz = safe_div(st.session_state.gross_floor_area_m2, st.session_state.site_area_m2) if st.session_state.site_area_m2 else 0.0
+
+    k1, k2, k3 = st.columns(3, gap="large")
     with k1:
-        st.metric("BGF", area(totals["sum_bgf"], 0) if totals["sum_bgf"] else "—")
+        st.metric("GRZ", ratio_str(grz))
     with k2:
-        st.metric("Nutzfläche", area(totals["sum_nf"], 0) if totals["sum_nf"] else "—")
+        st.metric("GFZ", ratio_str(gfz))
     with k3:
-        st.metric("NM / Monat", euro(totals["total_month"], 0) if totals["total_month"] else "—")
-    with k4:
-        st.metric("NME p.a.", euro(totals["total_year"], 0) if totals["total_year"] else "—")
+        st.metric("Grundstück", area(st.session_state.site_area_m2, 0) if st.session_state.site_area_m2 else "—")
+
+    st.markdown("<hr/>", unsafe_allow_html=True)
+    st.markdown("<div class='h2'>Nutzungen / Positionen</div>", unsafe_allow_html=True)
+
+    b1, b2 = st.columns([1, 1], gap="large")
+    with b1:
+        if st.button("➕ Position hinzufügen", use_container_width=True):
+            st.session_state.usage_rows.append({"code": "WE", "label": "Neu", "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""})
+            st.rerun()
+    with b2:
+        if st.button("🧹 Alle Positionen leeren", use_container_width=True):
+            st.session_state.usage_rows = []
+            st.rerun()
+
+    for i, row in enumerate(list(st.session_state.usage_rows)):
+        st.markdown(f"<div class='small-muted'><b>Position {i+1}</b></div>", unsafe_allow_html=True)
+
+        c1, c2, c3, c4 = st.columns([0.7, 1.6, 1.0, 0.7], gap="large")
+        with c1:
+            code_val = row.get("code", "WE")
+            row["code"] = st.selectbox("Kürzel", CODES, index=CODES.index(code_val) if code_val in CODES else 0, key=f"code_{i}")
+        with c2:
+            row["label"] = st.text_input("Bezeichnung", value=row.get("label", ""), key=f"label_{i}")
+        with c3:
+            row["marker"] = st.text_input("Marker (optional, z.B. * / **)", value=row.get("marker", ""), key=f"marker_{i}")
+        with c4:
+            if st.button("🗑️", key=f"del_{i}"):
+                st.session_state.usage_rows.pop(i)
+                st.rerun()
+
+        d1, d2, d3, d4 = st.columns([1, 1, 1, 1], gap="large")
+        with d1:
+            row["bgf_oi"] = st.number_input("BGF o.i. (m²)", 0.0, value=float(row.get("bgf_oi", 0.0)), key=f"bgfoi_{i}")
+        with d2:
+            row["bgf_ui"] = st.number_input("BGF u.i. (m²)", 0.0, value=float(row.get("bgf_ui", 0.0)), key=f"bgfui_{i}")
+        with d3:
+            row["nf"] = st.number_input("NF (m²)", 0.0, value=float(row.get("nf", 0.0)), key=f"nf_{i}")
+        with d4:
+            row["qty"] = st.number_input("Anzahl", 0, value=int(row.get("qty", 0)), key=f"qty_{i}")
+
+        e1, e2 = st.columns([1, 1], gap="large")
+        with e1:
+            bill_val = row.get("bill", "pro_einheit")
+            row["bill"] = st.selectbox("Abrechnung", list(BILLING.keys()),
+                                       index=list(BILLING.keys()).index(bill_val) if bill_val in BILLING else 0,
+                                       format_func=lambda k: BILLING[k], key=f"bill_{i}")
+        with e2:
+            row["rate"] = st.number_input(BILLING.get(row["bill"], "Ansatz"), 0.0, value=float(row.get("rate", 0.0)), key=f"rate_{i}")
+
+        st.session_state.usage_rows[i] = row
+        st.markdown("<hr/>", unsafe_allow_html=True)
+
+    st.markdown("<div class='h2'>Preview: Tabelle / Rechnung</div>", unsafe_allow_html=True)
+    rows, totals = build_table_rows_kurzeln()
+
+    kk1, kk2, kk3, kk4 = st.columns(4, gap="large")
+    with kk1:
+        st.metric("BGF gesamt", area(totals["sum_bgf"], 0) if totals["sum_bgf"] else "—")
+    with kk2:
+        st.metric("NF gesamt", area(totals["sum_nf"], 0) if totals["sum_nf"] else "—")
+    with kk3:
+        st.metric("NM / Monat", euro(totals["sum_nm_month"], 0) if totals["sum_nm_month"] else "—")
+    with kk4:
+        st.metric("NME p.a.", euro(totals["sum_nme"], 0) if totals["sum_nme"] else "—")
 
     header = rows[0]
     body = rows[1:]
     table_as_dicts = [dict(zip(header, r + [""] * (len(header) - len(r)))) for r in body]
     st.dataframe(table_as_dicts, use_container_width=True, hide_index=True)
 
-    if foot:
-        st.markdown(f"<div class='small-muted'>Fußnote: {' · '.join(foot)}</div>", unsafe_allow_html=True)
+    st.markdown("<div class='h2' style='margin-top:12px;'>Freie Fußnote</div>", unsafe_allow_html=True)
+    st.session_state.free_footnote = st.text_area("Fußnote(n) (frei)", value=st.session_state.free_footnote, height=90)
+    if (st.session_state.free_footnote or "").strip():
+        st.markdown(f"<div class='small-muted'>Fußnote: {st.session_state.free_footnote.strip()}</div>", unsafe_allow_html=True)
 
     st.markdown("<div class='small-muted' style='margin-top:10px;'>Wenn fertig: klicke oben auf <b>3) Bilder</b>.</div>", unsafe_allow_html=True)
 
 # ============================================================
-# Step 3 — Uploads
+# Step 3 — Uploads + Titel-Auswahl
 # ============================================================
 def uniq_by_content(upload_list):
     seen = set()
@@ -1558,10 +1529,27 @@ ss_init("visu_imgs", [])
 ss_init("flurkarte", None)
 ss_init("bauten_imgs", [])
 ss_init("floorplans", [])
+ss_init("gallery_title_choice", "Bilder aktueller Bautenstand")
+
+TITLE_CHOICES = [
+    "Bilder aktueller Bautenstand",
+    "Aktuelle Objektbilder (Bestand)",
+    "Bestandsbilder – Zustand bei Ankauf",
+    "Modernisierung – aktueller Stand",
+    "Kernsanierung – aktueller Stand",
+    "Projektstatus / Dokumentation",
+]
 
 if st.session_state.step == 3:
     st.markdown("<div class='h2'>3) Bilder Upload</div>", unsafe_allow_html=True)
     st.markdown("<div class='small-muted'>Uploads werden nicht als Vorschau angezeigt – nur Dateinamen.</div>", unsafe_allow_html=True)
+
+    st.session_state.gallery_title_choice = st.selectbox(
+        "Titel für diese Bildstrecke (Bautenstand/Objektbilder)",
+        TITLE_CHOICES,
+        index=TITLE_CHOICES.index(st.session_state.gallery_title_choice) if st.session_state.gallery_title_choice in TITLE_CHOICES else 0,
+    )
+    st.markdown("<hr/>", unsafe_allow_html=True)
 
     upA, upB = st.columns([1.05, 1.0], gap="large")
     with upA:
@@ -1580,7 +1568,7 @@ if st.session_state.step == 3:
 
     with upB:
         bauten_imgs = st.file_uploader(
-            "Bautenstand (bis 8 pro Folie)",
+            "Bilder (Bautenstand/Objekt) – bis 8 pro Folie",
             ["png", "jpg", "jpeg"],
             accept_multiple_files=True,
             key="bau",
@@ -1591,7 +1579,7 @@ if st.session_state.step == 3:
             accept_multiple_files=True,
             key="fp",
         )
-        show_filenames(bauten_imgs or [], "Bautenstand")
+        show_filenames(bauten_imgs or [], "Bilderstrecke")
         show_filenames(floorplans or [], "Grundrisse")
 
     st.session_state.deckbild = deckbild
@@ -1623,37 +1611,32 @@ def build_company_lines_for_businesscard(managing_director: str) -> List[str]:
         lines.append(managing_director)
     return lines[:9]
 
-def build_project_description_text(
-    street_name: str, house_no: str, city: str, district: str, projektart: str,
-    use_hotel: bool, use_serviced: bool, use_eg_gewerbe: bool, use_tg: bool,
-    hotel_units: int, serv_units: int, eg_nf: float,
-    hotel_bgf: float, serv_bgf: float, eg_bgf: float,
-    hotel_nf: float, serv_nf: float
-) -> str:
-    addr = f"{street_name} {house_no}, {city} ({district})".strip()
+def build_project_description_text_kurzeln() -> str:
+    rows, totals = build_table_rows_kurzeln()
+    grz = safe_div(float(st.session_state.site_coverage_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0)) if float(st.session_state.site_area_m2 or 0.0) else 0.0
+    gfz = safe_div(float(st.session_state.gross_floor_area_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0)) if float(st.session_state.site_area_m2 or 0.0) else 0.0
+
     facts = {
-        "Adresse": addr,
-        "Projektart": projektart,
-        "Nutzungen": ", ".join([x for x, ok in [
-            ("Hotel", use_hotel),
-            ("Serviced Apartments", use_serviced),
-            ("EG-Gewerbe", use_eg_gewerbe),
-            ("Tiefgarage/Stellplätze", use_tg),
-        ] if ok]) or "—",
-        "Hotel Zimmer": int(hotel_units) if use_hotel else 0,
-        "Serviced Einheiten": int(serv_units) if use_serviced else 0,
-        "EG Nutzfläche (m²)": float(eg_nf) if use_eg_gewerbe else 0.0,
-        "BGF gesamt (m²)": float((hotel_bgf if use_hotel else 0) + (serv_bgf if use_serviced else 0) + (eg_bgf if use_eg_gewerbe else 0)),
-        "NF gesamt (m²)": float((hotel_nf if use_hotel else 0) + (serv_nf if use_serviced else 0) + (eg_nf if use_eg_gewerbe else 0)),
+        "Adresse": f"{st.session_state.street_full}, {st.session_state.city} ({st.session_state.district})",
+        "Projektart": st.session_state.projektart,
+        "BGF gesamt (m²)": float(totals["sum_bgf"] or 0.0),
+        "NF gesamt (m²)": float(totals["sum_nf"] or 0.0),
+        "NM / Monat (€)": float(totals["sum_nm_month"] or 0.0),
+        "NME p.a. (€)": float(totals["sum_nme"] or 0.0),
+        "Grundstück (m²)": float(st.session_state.site_area_m2 or 0.0),
+        "GRZ": float(grz),
+        "GFZ": float(gfz),
+        "Positionen": rows[1:-1],
     }
+
     prompt = (
-        "Schreibe einen professionellen, bankfähigen Fließtext (1 kurzer Absatz, max. 95–120 Wörter) "
+        "Schreibe einen professionellen, bankfähigen Fließtext (1 Absatz, 95–130 Wörter) "
         "für die Exposé-Seite „Vorhabensbeschreibung / Eckdaten“. "
-        "Nutze ausschließlich die Daten. Erfinde nichts. Keine Bulletpoints, keine Sternchen.\n\n"
+        "Nutze ausschließlich die Daten. Keine Bulletpoints, keine Sternchen. Erfinde nichts.\n\n"
         f"Daten:\n{facts}\n\n"
-        "Hinweis: Falls Werte fehlen/0 sind, formuliere neutral ohne Zahlen."
+        "Hinweis: Wenn Werte 0/leer sind, formuliere neutral ohne Zahlen."
     )
-    return sanitize_ai(ai_text(prompt), max_chars=850)
+    return sanitize_ai(ai_text(prompt), max_chars=950)
 
 def build_company_about_text_extra(expose_type: str, managing_director: str) -> str:
     facts = {
@@ -1696,8 +1679,11 @@ def build_pptx() -> Tuple[BytesIO, str]:
     stand_val = nowb.strftime("%d.%m.%Y")
 
     TOP_H = 1.05
-    CONTENT_X = 0.45
-    RIGHT_MARGIN = 0.45
+
+    # ✅ Einheitliche Ränder (links/rechts/oben/unten konsistent)
+    M = 0.45
+    CONTENT_X = M
+    RIGHT_MARGIN = M
     CONTENT_W = W - CONTENT_X - RIGHT_MARGIN
 
     def header2(slide, title_txt: str, subtitle_txt: str = ""):
@@ -1710,9 +1696,6 @@ def build_pptx() -> Tuple[BytesIO, str]:
             add_textbox(slide, CONTENT_X, 0.70, 9.10, 0.30, subtitle_txt, size=11.0, color=GREY)
 
         add_logo(slide, logo_png, slide_w=W, x_override=W - RIGHT_MARGIN - 2.00, y_override=0.22, w_override=2.00, h_override=0.70)
-
-    def header_last(slide, title_txt: str, subtitle_txt: str = ""):
-        header2(slide, title_txt, subtitle_txt)
 
     def kpi_row_1x4(slide, tiles: List[Tuple[str, str]], x0, y0, w, h):
         gapx = 0.20
@@ -1748,24 +1731,13 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     managing_director = "Geschäftsführer: Dipl.-Ing. Oral Coskun"
 
-    sum_bgf = (st.session_state.hotel_bgf if st.session_state.use_hotel else 0) + (st.session_state.serv_bgf if st.session_state.use_serviced else 0) + (st.session_state.eg_bgf if st.session_state.use_eg_gewerbe else 0)
-    sum_nf = (st.session_state.hotel_nf if st.session_state.use_hotel else 0) + (st.session_state.serv_nf if st.session_state.use_serviced else 0) + (st.session_state.eg_nf if st.session_state.use_eg_gewerbe else 0)
-    tg_total = (st.session_state.tg_hotel + st.session_state.tg_serv + st.session_state.tg_eg) if st.session_state.use_tg else 0
-
-    total_month = 0.0
-    total_year = 0.0
-    if st.session_state.use_hotel:
-        total_month += float(st.session_state.hotel_units) * float(st.session_state.hotel_rent_per) if st.session_state.hotel_units and st.session_state.hotel_rent_per else 0.0
-        total_year += nme_from_units(st.session_state.hotel_units, st.session_state.hotel_rent_per)
-    if st.session_state.use_serviced:
-        total_month += float(st.session_state.serv_units) * float(st.session_state.serv_rent_per) if st.session_state.serv_units and st.session_state.serv_rent_per else 0.0
-        total_year += nme_from_units(st.session_state.serv_units, st.session_state.serv_rent_per)
-    if st.session_state.use_eg_gewerbe:
-        total_month += float(st.session_state.eg_nf) * float(st.session_state.eg_rent_per_m2) if st.session_state.eg_nf and st.session_state.eg_rent_per_m2 else 0.0
-        total_year += nme_from_area(st.session_state.eg_nf, st.session_state.eg_rent_per_m2)
-    if st.session_state.use_tg:
-        total_month += float(tg_total) * float(st.session_state.tg_rent_per) if tg_total and st.session_state.tg_rent_per else 0.0
-        total_year += nme_from_parking(tg_total, st.session_state.tg_rent_per)
+    # ✅ Totals aus Step2
+    rows_table, totals = build_table_rows_kurzeln()
+    sum_bgf = float(totals["sum_bgf"] or 0.0)
+    sum_nf = float(totals["sum_nf"] or 0.0)
+    total_month = float(totals["sum_nm_month"] or 0.0)
+    total_year = float(totals["sum_nme"] or 0.0)
+    footnote_free = (st.session_state.get("free_footnote") or "").strip()
 
     # Slide 1 — Deckblatt
     s1 = prs.slides.add_slide(prs.slide_layouts[6])
@@ -1781,8 +1753,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     _set_shape_fill_transparency(addr_box, alpha=0.10)
     rect(s1, info_x, info_y, 0.08, info_h, fill=ACC, line=ACC, lw=0)
 
-    addr_deck = build_address(st.session_state.street_name, st.session_state.house_no, include_house("Deckblatt", st.session_state.show_house_on))
-    add_textbox(s1, info_x + 0.24, info_y + 0.12, info_w - 0.34, 0.42, addr_deck, size=13.0, bold=True, color=TEXT)
+    add_textbox(s1, info_x + 0.24, info_y + 0.12, info_w - 0.34, 0.42, st.session_state.street_full, size=13.0, bold=True, color=TEXT)
     add_textbox(s1, info_x + 0.24, info_y + 0.52, info_w - 0.34, 0.30, f"{st.session_state.district} · {st.session_state.city}", size=10.8, color=GREY)
     add_textbox(s1, info_x + 0.24, info_y + 0.82, info_w - 0.34, 0.26, f"Stand: {stand_val}", size=10.2, color=GREY)
 
@@ -1799,7 +1770,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     header2(
         s2,
         "Vorhabensbeschreibung / Eckdaten",
-        f"{st.session_state.city} · {build_address(st.session_state.street_name, st.session_state.house_no, include_house('Eckdaten', st.session_state.show_house_on))}",
+        f"{st.session_state.city} · {st.session_state.street_full}",
     )
 
     TOP_Y = 1.28
@@ -1815,7 +1786,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     kpi_row_1x4(
         s2,
         [
-            ("BGF", area(sum_bgf, 0) if sum_bgf else "—"),
+            ("BGF gesamt", area(sum_bgf, 0) if sum_bgf else "—"),
             ("Nutzfläche", area(sum_nf, 0) if sum_nf else "—"),
             ("NM / Monat", euro(total_month, 0) if total_month else "—"),
             ("NME p.a.", euro(total_year, 0) if total_year else "—"),
@@ -1844,21 +1815,12 @@ def build_pptx() -> Tuple[BytesIO, str]:
     add_textbox(s2, desc_x + 0.16, desc_y + 0.12, desc_w - 0.26, 0.28,
                 "Vorhabensbeschreibung", size=11.2, bold=True, color=TEXT, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE)
 
-    desc_text = build_project_description_text(
-        st.session_state.street_name, st.session_state.house_no, st.session_state.city, st.session_state.district,
-        st.session_state.projektart,
-        st.session_state.use_hotel, st.session_state.use_serviced, st.session_state.use_eg_gewerbe, st.session_state.use_tg,
-        st.session_state.hotel_units, st.session_state.serv_units, st.session_state.eg_nf,
-        st.session_state.hotel_bgf, st.session_state.serv_bgf, st.session_state.eg_bgf,
-        st.session_state.hotel_nf, st.session_state.serv_nf
-    )
+    desc_text = build_project_description_text_kurzeln()
 
     add_text_autofit(
         s2, desc_x + 0.16, desc_y + 0.44, desc_w - 0.26, desc_h - 0.56,
         desc_text, start_size=9.6, min_size=7.8, color=TEXT, align=PP_ALIGN.JUSTIFY, v_anchor=MSO_ANCHOR.TOP
     )
-
-    rows, foot, _tot = build_table_rows_full_ui()
 
     table_x = left_x + PAD
     table_y = desc_y + desc_h + GAP_Y
@@ -1870,15 +1832,15 @@ def build_pptx() -> Tuple[BytesIO, str]:
         s2,
         x=table_x + 0.06, y=table_y + 0.06,
         w=table_w - 0.12, h=table_h - 0.12,
-        rows=rows,
+        rows=rows_table,
         header_fill=TABLE_GREY, header_text=RGBColor(255, 255, 255),
         zebra_a=RGBColor(255, 255, 255), zebra_b=RGBColor(248, 248, 248),
         text_color=RGBColor(20, 20, 20), border_hex="D0D0D0"
     )
 
-    if foot:
-        add_textbox(s2, table_x, table_y + table_h + 0.06, table_w, 0.22,
-                    " · ".join(foot),
+    if footnote_free:
+        add_textbox(s2, table_x, table_y + table_h + 0.06, table_w, 0.30,
+                    footnote_free,
                     size=9.0, color=GREY, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE, pad=6)
 
     img_pad = PAD
@@ -1899,7 +1861,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
     # Slide 3/4 — Makro / Mikro
-    lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_name, st.session_state.house_no, st.session_state.city))
+    lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
     macro_pois = pick_pois_for_macro(lat, lng)
     micro_pois = pick_pois_for_micro(lat, lng)
 
@@ -1938,13 +1900,13 @@ def build_pptx() -> Tuple[BytesIO, str]:
     s3 = prs.slides.add_slide(prs.slide_layouts[6])
     macro_prompt = (
         f"Erstelle einen bankentauglichen Zusatztext zur Makrolage (120–170 Wörter) "
-        f"für {build_address(st.session_state.street_name, st.session_state.house_no, True)}, {st.session_state.city}. "
+        f"für {st.session_state.street_full}, {st.session_state.city}. "
         f"Fokus: Einbindung in Stadt/Region, überregionale Anbindung (Straße/Schiene), Umfeld. Keine erfundenen Zahlen."
     )
     info_left_map_right(
         s3,
         "Makrolage / Analyse",
-        f"{st.session_state.city} · {build_address(st.session_state.street_name, st.session_state.house_no, include_house('Makro', st.session_state.show_house_on))}",
+        f"{st.session_state.city} · {st.session_state.street_full}",
         zoom=int(st.session_state.macro_zoom),
         pois=macro_pois,
         prompt_txt=macro_prompt,
@@ -1954,13 +1916,13 @@ def build_pptx() -> Tuple[BytesIO, str]:
     s4 = prs.slides.add_slide(prs.slide_layouts[6])
     micro_prompt = (
         f"Erstelle einen bankentauglichen Zusatztext zur Mikrolage (120–170 Wörter) "
-        f"für {build_address(st.session_state.street_name, st.session_state.house_no, True)}, {st.session_state.city} ({st.session_state.district}). "
+        f"für {st.session_state.street_full}, {st.session_state.city} ({st.session_state.district}). "
         f"Fokus: Nahversorgung, ÖPNV, Umfeld, Nutzungsqualität. Keine erfundenen Zahlen."
     )
     info_left_map_right(
         s4,
         "Mikrolage / Analyse",
-        f"{st.session_state.city} · {build_address(st.session_state.street_name, st.session_state.house_no, include_house('Mikro', st.session_state.show_house_on))}",
+        f"{st.session_state.city} · {st.session_state.street_full}",
         zoom=int(st.session_state.micro_zoom),
         pois=micro_pois,
         prompt_txt=micro_prompt,
@@ -1970,7 +1932,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     # Flurkarte
     if flurkarte:
         s5 = prs.slides.add_slide(prs.slide_layouts[6])
-        header2(s5, "Aktuelle Flurkarte", f"{st.session_state.city} · {build_address(st.session_state.street_name, st.session_state.house_no, include_house('Flurkarte', st.session_state.show_house_on))}")
+        header2(s5, "Aktuelle Flurkarte", f"{st.session_state.city} · {st.session_state.street_full}")
         rect(s5, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
         pic = image_fill_box_no_round(flurkarte, 3600, 2200)
         rect(s5, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
@@ -2099,7 +2061,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 add_picture(sN, batch[i], x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
     if bauten_imgs:
-        gallery_construction("Bilder aktueller Bautenstand", bauten_imgs)
+        gallery_construction(st.session_state.get("gallery_title_choice", "Bilder aktueller Bautenstand"), bauten_imgs)
 
     if deck_buf or all_visus:
         gallery_visuals_hero("Visualisierungen", deck_buf, all_visus)
@@ -2108,7 +2070,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     if floorplans:
         for fp in floorplans:
             s = prs.slides.add_slide(prs.slide_layouts[6])
-            header2(s, "Grundriss", f"{st.session_state.city} · {build_address(st.session_state.street_name, st.session_state.house_no, include_house('Grundriss', st.session_state.show_house_on))}")
+            header2(s, "Grundriss", f"{st.session_state.city} · {st.session_state.street_full}")
             rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
             rect(s, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
             pic = image_fill_box_no_round(fp, 3600, 2200)
@@ -2133,18 +2095,18 @@ def build_pptx() -> Tuple[BytesIO, str]:
     ref_imgs_bufs = load_ref_images()
 
     s_last = prs.slides.add_slide(prs.slide_layouts[6])
-    header_last(s_last, "Investor / Organigramm", f"{company_name}")
+    header2(s_last, "Investor / Organigramm", f"{company_name}")
 
-    M = 0.45
-    full_w = W - 2 * M
+    M2 = 0.45
+    full_w = W - 2 * M2
     content_y = 1.30
     content_h = 6.05
     top_y = content_y
     top_h = 3.55
     gapc = 0.24
     col_w = (full_w - gapc) / 2
-    left_x = M
-    right_x = M + col_w + gapc
+    left_x = M2
+    right_x = M2 + col_w + gapc
 
     rect(s_last, left_x, top_y, col_w, top_h, fill=SOFT, line=LINEC, lw=1)
     rect(s_last, right_x, top_y, col_w, top_h, fill=SOFT, line=LINEC, lw=1)
@@ -2170,7 +2132,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     ref_y = top_y + top_h + 0.22
     ref_h = (content_y + content_h) - ref_y
-    ref_x = M
+    ref_x = M2
     ref_w = full_w
     gap2 = 0.22
     card_w = (ref_w - 3 * gap2) / 4
@@ -2181,7 +2143,6 @@ def build_pptx() -> Tuple[BytesIO, str]:
         y = ref_y
         rect(s_last, x, y, card_w, card_h, fill=SOFT, line=LINEC, lw=1)
 
-        # ✅ hier bleibt bewusst NUR das Grau (SOFT) – kein extra weißer Hintergrund hinter Bildern
         img_buf = ref_imgs_bufs[i] if i < len(ref_imgs_bufs) else None
         if img_buf:
             pic = image_fill_box_no_round(img_buf, 2400, 1500)
@@ -2194,7 +2155,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     out = BytesIO()
     prs.save(out)
     out.seek(0)
-    fname = f"Expose_{sanitize_filename(st.session_state.street_name)}.pptx"
+    fname = f"Expose_{sanitize_filename(st.session_state.street_full)}.pptx"
     return out, fname
 
 # ============================================================
