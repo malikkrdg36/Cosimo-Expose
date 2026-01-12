@@ -390,6 +390,7 @@ PALETTE = {
 # ASSETS
 # ============================================================
 ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets") if "__file__" in globals() else "assets"
+BACKGROUND_IMAGE_PATH = os.path.join(ASSETS_DIR, "background.png")
 
 # ============================================================
 # Helpers: formatting
@@ -782,10 +783,11 @@ def overlay_markers_on_static_map(
         return (xw - tlx, yw - tly)
 
     draw = ImageDraw.Draw(img)
-    try:
-        font = ImageFont.truetype("Arial.ttf", 44)
-    except Exception:
-        font = ImageFont.load_default()
+    def load_font(size: int):
+        try:
+            return ImageFont.truetype("Arial.ttf", size)
+        except Exception:
+            return ImageFont.load_default()
 
     RED = project_color
 
@@ -803,19 +805,17 @@ def overlay_markers_on_static_map(
         out.seek(0)
         return out
 
-    def draw_centered_text(x, y, text, fill, shadow=False):
-        try:
-            if shadow:
-                draw.text((x + 2, y + 2), text, fill=(0, 0, 0, 110), font=font, anchor="mm")
-            draw.text((x, y), text, fill=fill, font=font, anchor="mm")
-        except TypeError:
-            bbox = draw.textbbox((0, 0), text, font=font)
-            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-            if shadow:
-                draw.text((x - tw / 2 + 2, y - th / 2 + 2), text, fill=(0, 0, 0, 110), font=font)
-            draw.text((x - tw / 2, y - th / 2), text, fill=fill, font=font)
+    def draw_centered_text(x, y, text, fill, font, shadow=False):
+        bbox = draw.textbbox((0, 0), text, font=font)
+        tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+        tx = x - (tw / 2)
+        ty = y - (th / 2)
+        if shadow:
+            draw.text((tx + 2, ty + 2), text, fill=(0, 0, 0, 110), font=font)
+        draw.text((tx, ty), text, fill=fill, font=font)
 
-    badge_r = 30
+    badge_r = 34
+    font = load_font(max(22, int(badge_r * 1.35)))
     for i, p in enumerate((pois or [])[:6], start=1):
         plat, plng = p.get("lat"), p.get("lng")
         if plat is None or plng is None:
@@ -823,7 +823,7 @@ def overlay_markers_on_static_map(
         x, y = world_to_img(plat, plng)
         draw.ellipse((x - (badge_r + 10), y - (badge_r + 10), x + (badge_r + 10), y + (badge_r + 10)), fill=(255, 255, 255, 235))
         draw.ellipse((x - badge_r, y - badge_r, x + badge_r, y + badge_r), fill=RED)
-        draw_centered_text(x, y, str(i), fill=(255, 255, 255, 255), shadow=True)
+        draw_centered_text(x, y, str(i), fill=(255, 255, 255, 255), font=font, shadow=True)
 
     out = BytesIO()
     img.save(out, format="PNG")
@@ -1153,6 +1153,10 @@ def get_logo_path_ui() -> Optional[str]:
 # ============================================================
 if "step" not in st.session_state:
     st.session_state.step = 1
+if "step2_visited" not in st.session_state:
+    st.session_state.step2_visited = False
+if "step3_visited" not in st.session_state:
+    st.session_state.step3_visited = False
 
 def set_step(n: int):
     st.session_state.step = int(n)
@@ -1166,12 +1170,17 @@ def step_label(step_id: int) -> str:
     }
     return labels.get(step_id, f"Schritt {step_id}")
 
-def render_stepper(active: int):
-    chips = []
-    for i in range(1, 5):
-        cls = "step-chip active" if i == active else "step-chip"
-        chips.append(f"<span class='{cls}'>Schritt {i} · {step_label(i)}</span>")
-    st.markdown("<div class='cos-stepper'>" + "".join(chips) + "</div>", unsafe_allow_html=True)
+def is_step1_complete() -> bool:
+    street_full = (st.session_state.get("street_full") or "").strip()
+    city = (st.session_state.get("city") or "").strip()
+    projektart = (st.session_state.get("projektart") or "").strip()
+    return bool(street_full) and bool(city) and bool(projektart)
+
+def is_step2_complete() -> bool:
+    return is_step1_complete() and bool(st.session_state.get("step2_visited")) and bool(st.session_state.get("active_units"))
+
+def is_step3_complete() -> bool:
+    return is_step2_complete() and bool(st.session_state.get("step3_visited"))
 
 # ============================================================
 # Fixed company data
@@ -1203,27 +1212,48 @@ with hL:
         unsafe_allow_html=True,
     )
     st.markdown("</div>", unsafe_allow_html=True)
-    render_stepper(st.session_state.step)
 
 with hR:
     if logo_path_ui:
         st.image(logo_path_ui, width=120)
+
+if "expose_type" not in st.session_state:
+    st.session_state.expose_type = "Bank"
+if "street_full" not in st.session_state:
+    st.session_state.street_full = "Babelsberger Straße 30/32"
+if "city" not in st.session_state:
+    st.session_state.city = "Potsdam"
+if "district" not in st.session_state:
+    st.session_state.district = "Stadtmitte"
+if "projektart" not in st.session_state:
+    st.session_state.projektart = "Neubau – Mixed Use"
+
+step1_done = is_step1_complete()
+step2_done = is_step2_complete()
+step3_done = is_step3_complete()
 
 nav = st.columns(4, gap="small")
 with nav[0]:
     if st.button("1 · Adresse", use_container_width=True):
         set_step(1)
 with nav[1]:
-    if st.button("2 · Tabelle", use_container_width=True):
+    if st.button("2 · Tabelle", use_container_width=True, disabled=not step1_done):
         set_step(2)
 with nav[2]:
-    if st.button("3 · Bilder", use_container_width=True):
+    if st.button("3 · Bilder", use_container_width=True, disabled=not step2_done):
         set_step(3)
 with nav[3]:
-    if st.button("4 · Export", use_container_width=True):
+    if st.button("4 · Export", use_container_width=True, disabled=not step3_done):
         set_step(4)
 
 st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
+
+if st.session_state.step > 1 and not step1_done:
+    set_step(1)
+elif st.session_state.step > 2 and not step2_done:
+    set_step(2)
+elif st.session_state.step > 3 and not step3_done:
+    set_step(3)
 
 # ============================================================
 # Session init helper
@@ -1258,11 +1288,7 @@ ss_init("micro_show_markers", True)
 
 if st.session_state.step == 1:
     card_start("1) Adresse & Basis", "Zentrale Projektdaten für die Titelseiten und Karten.")
-    topA, topB = st.columns([1, 1], gap="large")
-    with topA:
-        st.session_state.expose_type = st.selectbox("Exposé-Typ", ["Intern", "Bank"], index=0 if st.session_state.expose_type == "Intern" else 1)
-    with topB:
-        st.markdown("<div class='small-muted'>&nbsp;</div>", unsafe_allow_html=True)
+    st.session_state.expose_type = st.selectbox("Exposé-Typ", ["Intern", "Bank"], index=0 if st.session_state.expose_type == "Intern" else 1)
 
     a1, a3, a4 = st.columns([1.55, 1.0, 1.0], gap="large")
     with a1:
@@ -1309,18 +1335,11 @@ if st.session_state.step == 1:
         st.error(f"Karten-Vorschau nicht möglich: {e}")
     card_end()
 
-    nav1, nav2 = st.columns([1, 1], gap="large")
-    with nav2:
-        if st.button("Weiter zu Schritt 2 →", use_container_width=True):
-            set_step(2)
-
 # ============================================================
-# Step 2 — Tabelle / Eckdaten (Kürzel) + BGF o.i./u.i. + GRZ/GFZ + Preview + freie Fußnote
+# Step 2 — Tabelle / Eckdaten (Kürzel) + BGF o.i./u.i. + Preview + freie Fußnote
 # (Nur pro Einheit & pro m² – kein Kaufpreis)
 # ============================================================
 ss_init("site_area_m2", 0.0)          # Grundstücksfläche
-ss_init("site_coverage_m2", 0.0)      # Grundfläche (überbaute Fläche)
-ss_init("gross_floor_area_m2", 0.0)   # Geschossfläche (für GFZ)
 ss_init("free_footnote", "")          # frei editierbar
 
 # Nutzungen: erst auswählen, dann Eingaben anzeigen
@@ -1490,35 +1509,15 @@ def build_table_rows_kurzeln() -> Tuple[List[List[str]], Dict[str, float]]:
     }
     return rows, totals
 
-def ratio_str(v: float) -> str:
-    if v <= 0:
-        return "—"
-    return f"{v:.2f}".replace(".", ",")
-
 if st.session_state.step == 2:
+    st.session_state.step2_visited = True
     card_start("2) Tabelle / Eckdaten (Kürzel)", "Einheiten auswählen und nur die relevanten Eingaben anzeigen.")
     st.markdown("<div class='small-muted'>WE / GE / Zi / EH / ST (o.i./u.i.) / GA / APP frei kombinierbar. BGF getrennt nach o.i. / u.i. möglich.</div>", unsafe_allow_html=True)
     card_end()
 
-    card_start("Grundstück / Kennzahlen", "Basiswerte für GRZ/GFZ und Grundstücksangaben.")
-    g1, g2, g3 = st.columns(3, gap="large")
-    with g1:
-        st.session_state.site_area_m2 = st.number_input("Grundstücksfläche (m²)", 0.0, value=float(st.session_state.site_area_m2))
-    with g2:
-        st.session_state.site_coverage_m2 = st.number_input("Grundfläche / überbaute Fläche (m²)", 0.0, value=float(st.session_state.site_coverage_m2))
-    with g3:
-        st.session_state.gross_floor_area_m2 = st.number_input("Geschossfläche (m²)", 0.0, value=float(st.session_state.gross_floor_area_m2))
-
-    grz = safe_div(st.session_state.site_coverage_m2, st.session_state.site_area_m2) if st.session_state.site_area_m2 else 0.0
-    gfz = safe_div(st.session_state.gross_floor_area_m2, st.session_state.site_area_m2) if st.session_state.site_area_m2 else 0.0
-
-    k1, k2, k3 = st.columns(3, gap="large")
-    with k1:
-        st.metric("GRZ", ratio_str(grz))
-    with k2:
-        st.metric("GFZ", ratio_str(gfz))
-    with k3:
-        st.metric("Grundstück", area(st.session_state.site_area_m2, 0) if st.session_state.site_area_m2 else "—")
+    card_start("Grundstück", "Grundstücksangaben.")
+    st.session_state.site_area_m2 = st.number_input("Grundstücksfläche (m²)", 0.0, value=float(st.session_state.site_area_m2))
+    st.metric("Grundstück", area(st.session_state.site_area_m2, 0) if st.session_state.site_area_m2 else "—")
     card_end()
 
     card_start("Einheiten auswählen", "Bitte zuerst die benötigten Einheiten aktivieren. Nur aktivierte Einheiten werden angezeigt und berechnet.")
@@ -1598,14 +1597,6 @@ if st.session_state.step == 2:
     st.session_state.free_footnote = st.text_area("Fußnote(n) (frei)", value=st.session_state.free_footnote, height=90)
     card_end()
 
-    nav1, nav2 = st.columns([1, 1], gap="large")
-    with nav1:
-        if st.button("← Zurück zu Schritt 1", use_container_width=True):
-            set_step(1)
-    with nav2:
-        if st.button("Weiter zu Schritt 3 →", use_container_width=True):
-            set_step(3)
-
 # ============================================================
 # Step 3 — Uploads + Titel-Auswahl
 # ============================================================
@@ -1636,27 +1627,18 @@ ss_init("visu_imgs", [])
 ss_init("flurkarte", None)
 ss_init("bauten_imgs", [])
 ss_init("floorplans", [])
-ss_init("gallery_title_choice", "Bilder aktueller Bautenstand")
 ss_init("bautenstand_text", "Aktueller Bautenstand")
 
-TITLE_CHOICES = [
-    "Bilder aktueller Bautenstand",
-    "Aktuelle Objektbilder (Bestand)",
-    "Bestandsbilder – Zustand bei Ankauf",
-    "Modernisierung – aktueller Stand",
-    "Kernsanierung – aktueller Stand",
-    "Projektstatus / Dokumentation",
-]
-
 if st.session_state.step == 3:
+    st.session_state.step3_visited = True
     card_start("3) Bilder & Medien", "Uploads werden nicht als Vorschau angezeigt – nur Dateinamen.")
 
-    st.session_state.gallery_title_choice = st.selectbox(
-        "Titel für diese Bildstrecke (Bautenstand/Objektbilder)",
-        TITLE_CHOICES,
-        index=TITLE_CHOICES.index(st.session_state.gallery_title_choice) if st.session_state.gallery_title_choice in TITLE_CHOICES else 0,
+    st.session_state.bautenstand_text = st.text_input(
+        "",
+        value=st.session_state.bautenstand_text,
+        placeholder="Aktueller Bautenstand",
+        label_visibility="collapsed",
     )
-    st.session_state.bautenstand_text = st.text_input("Bautenstand (frei editierbar)", value=st.session_state.bautenstand_text)
     card_end()
 
     card_start("Uploads", "Dateien für Exposé und Visualisierungen.")
@@ -1698,14 +1680,6 @@ if st.session_state.step == 3:
     st.session_state.bauten_imgs = bauten_imgs or []
     st.session_state.floorplans = floorplans or []
 
-    nav1, nav2 = st.columns([1, 1], gap="large")
-    with nav1:
-        if st.button("← Zurück zu Schritt 2", use_container_width=True):
-            set_step(2)
-    with nav2:
-        if st.button("Weiter zu Schritt 4 →", use_container_width=True):
-            set_step(4)
-
 # ============================================================
 # PPTX BUILD — HELPERS
 # ============================================================
@@ -1729,8 +1703,6 @@ def build_company_lines_for_businesscard(managing_director: str) -> List[str]:
 
 def build_project_description_text_kurzeln() -> str:
     rows, totals = build_table_rows_kurzeln()
-    grz = safe_div(float(st.session_state.site_coverage_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0)) if float(st.session_state.site_area_m2 or 0.0) else 0.0
-    gfz = safe_div(float(st.session_state.gross_floor_area_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0)) if float(st.session_state.site_area_m2 or 0.0) else 0.0
 
     facts = {
         "Adresse": f"{st.session_state.street_full}, {st.session_state.city} ({st.session_state.district})",
@@ -1740,8 +1712,6 @@ def build_project_description_text_kurzeln() -> str:
         "NM / Monat (€)": float(totals["sum_nm_month"] or 0.0),
         "NME p.a. (€)": float(totals["sum_nme"] or 0.0),
         "Grundstück (m²)": float(st.session_state.site_area_m2 or 0.0),
-        "GRZ": float(grz),
-        "GFZ": float(gfz),
         "Positionen": rows[1:-1],
     }
 
@@ -1781,7 +1751,6 @@ def build_pptx() -> Tuple[BytesIO, str]:
     W, H = 13.333, 7.5
 
     BG = PALETTE["BG"]
-    HEADBG = PALETTE["HEADER_BG"]
     LINEC = PALETTE["LINE"]
     ACC = PALETTE["ACC"]
     GREY = PALETTE["GREY"]
@@ -1802,9 +1771,15 @@ def build_pptx() -> Tuple[BytesIO, str]:
     RIGHT_MARGIN = M
     CONTENT_W = W - CONTENT_X - RIGHT_MARGIN
 
-    def header2(slide, title_txt: str, subtitle_txt: str = ""):
+    def apply_slide_background(slide):
+        if BACKGROUND_IMAGE_PATH and os.path.exists(BACKGROUND_IMAGE_PATH):
+            slide.shapes.add_picture(BACKGROUND_IMAGE_PATH, Inches(0), Inches(0), width=Inches(W), height=Inches(H))
+            return True
         set_bg(slide, BG)
-        rect(slide, 0, 0, W, TOP_H, fill=HEADBG, line=LINEC, lw=1)
+        return False
+
+    def header2(slide, title_txt: str, subtitle_txt: str = ""):
+        apply_slide_background(slide)
         rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
 
         add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
@@ -1943,7 +1918,6 @@ def build_pptx() -> Tuple[BytesIO, str]:
     table_w = left_w - 2 * PAD
     table_h = below_h - (table_y - below_y) - PAD - 0.22
 
-    rect(s2, table_x, table_y, table_w, table_h, fill=TILE, line=LINEC, lw=1)
     add_table(
         s2,
         x=table_x + 0.06, y=table_y + 0.06,
@@ -2003,7 +1977,6 @@ def build_pptx() -> Tuple[BytesIO, str]:
         legend_gap = 0.05
         list_h = 2.63 - (legend_h + legend_gap)
 
-        rect(slide, list_x, list_y, list_w, list_h, fill=TILE, line=LINEC, lw=1)
         draw_poi_list_vertical(slide, list_x, list_y, list_w, list_h, pois, PALETTE)
         add_textbox(slide, list_x, list_y + list_h + legend_gap, list_w, legend_h,
                     "Legende: 1–6 entsprechen der Distanzliste.",
@@ -2146,7 +2119,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     if bauten_imgs:
         construction_title = (st.session_state.get("bautenstand_text") or "").strip()
         if not construction_title:
-            construction_title = st.session_state.get("gallery_title_choice", "Bilder aktueller Bautenstand")
+            construction_title = "Aktueller Bautenstand"
         gallery_construction(construction_title, bauten_imgs)
 
     if deck_buf or all_visus:
@@ -2287,10 +2260,4 @@ if st.session_state.step == 4:
             unsafe_allow_html=True,
         )
     card_end()
-
-    nav1, nav2 = st.columns([1, 1], gap="large")
-    with nav1:
-        if st.button("← Zurück zu Schritt 3", use_container_width=True):
-            set_step(3)
-
 st.markdown("</div>", unsafe_allow_html=True)
