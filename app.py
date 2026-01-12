@@ -1618,11 +1618,10 @@ if st.session_state.step == 2:
             st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
     card_end()
 
-    card_start("Musterwerte für Demo", "Erzeugt plausible Zufallswerte für alle aktivierten Einheiten.")
-    if st.button("Muster erstellen", use_container_width=True):
+    def apply_demo_samples():
         for unit_id in st.session_state.active_units:
             row = st.session_state.unit_data.get(unit_id, {})
-            row.update(generate_random_unit_data(unit_id))
+            row = st.session_state.unit_data.get(unit_id, {}).copy()
             row["marker"] = row.get("marker", "")
             st.session_state.unit_data[unit_id] = row
             st.session_state[f"bgfoi_{unit_id}"] = float(row.get("bgf_oi", 0.0))
@@ -1633,7 +1632,9 @@ if st.session_state.step == 2:
             st.session_state[f"rate_{unit_id}"] = float(row.get("rate", 0.0))
             st.session_state[f"marker_{unit_id}"] = row.get("marker", "")
         st.rerun()
-    card_end()
+
+    card_start("Musterwerte für Demo", "Erzeugt plausible Zufallswerte für alle aktivierten Einheiten.")
+    st.button("Muster erstellen", use_container_width=True, on_click=apply_demo_samples)
 
     card_start("Preview: Tabelle / Rechnung", "Nur aktivierte Einheiten werden berücksichtigt.")
     rows, totals = build_table_rows_kurzeln()
