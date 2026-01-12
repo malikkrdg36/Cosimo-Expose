@@ -176,14 +176,14 @@ from openai import OpenAI
 # ============================================================
 # ✅ LOCALHOST UI — CLEAN (nur Deutsch)
 # ============================================================
-UI_BG = "#F2F2F2"
+UI_BG = "#F7F7F8"
 UI_CARD = "#FFFFFF"
-UI_CARD_2 = "#F7F7F7"
-UI_LINE = "rgba(0,0,0,0.08)"
+UI_CARD_2 = "#FCFCFD"
+UI_LINE = "rgba(0,0,0,0.06)"
 UI_TEXT = "#111111"
-UI_MUTED = "rgba(0,0,0,0.58)"
+UI_MUTED = "rgba(0,0,0,0.55)"
 UI_ACC = "#E00518"
-UI_HEAD = "#E7E7E7"  # Titelbereich 1 Nummer dunkler
+UI_HEAD = "#F0F0F2"  # Titelbereich 1 Nummer dunkler
 
 st.markdown(
     f"""
@@ -201,62 +201,39 @@ st.markdown(
 
       /* Weniger Außenabstand => mehr Platz */
       .block-container {{
-        padding-top: 0.75rem !important;
-        padding-bottom: 1.35rem !important;
-        padding-left: 0.70rem !important;
-        padding-right: 0.70rem !important;
-        max-width: 1180px !important;
+        padding-top: 0.40rem !important;
+        padding-bottom: 0.75rem !important;
+        padding-left: 0.45rem !important;
+        padding-right: 0.45rem !important;
+        max-width: 1140px !important;
       }}
 
       .cos-shell {{
         border: 1px solid {UI_LINE};
-        border-radius: 18px;
-        background: linear-gradient(180deg, {UI_CARD} 0%, {UI_CARD_2} 100%);
-        box-shadow: 0 18px 60px rgba(0,0,0,0.10);
-        padding: 14px 14px;
+        border-radius: 16px;
+        background: {UI_CARD};
+        box-shadow: 0 10px 40px rgba(0,0,0,0.06);
+        padding: 10px 10px;
       }}
       .cos-header {{
         display:flex; align-items:center; justify-content:space-between; gap:16px;
-        padding: 12px 12px;
-        border-radius: 14px;
+        padding: 10px 12px;
+        border-radius: 12px;
         background: {UI_HEAD};
         border: 1px solid {UI_LINE};
       }}
       .cos-title {{
-        font-size: 22px; font-weight: 900; letter-spacing: -0.02em; margin:0; color:{UI_TEXT};
+        font-size: 20px; font-weight: 900; letter-spacing: -0.02em; margin:0; color:{UI_TEXT};
       }}
       .cos-sub {{
-        margin-top: 4px; color: rgba(0,0,0,0.62); font-size: 13px;
-      }}
-
-      .stepbar {{
-        display:flex; gap:10px; flex-wrap:wrap; margin-top: 14px; margin-bottom: 10px;
-      }}
-      .stepchip {{
-        display:inline-flex; align-items:center; gap:10px;
-        padding: 10px 12px;
-        border-radius: 999px;
-        border: 1px solid {UI_LINE};
-        background: rgba(255,255,255,0.92);
-        color: {UI_TEXT};
-        font-weight: 850;
-        user-select:none;
-      }}
-      .stepchip-active {{
-        background: rgba(224,5,24,0.10);
-        border: 1px solid rgba(224,5,24,0.28);
-        box-shadow: 0 14px 35px rgba(224,5,24,0.10);
-      }}
-      .dot {{
-        width:10px; height:10px; border-radius:999px; background:{UI_ACC};
-        box-shadow: 0 0 0 4px rgba(224,5,24,0.10);
+        margin-top: 3px; color: rgba(0,0,0,0.62); font-size: 12px;
       }}
 
       .h2 {{
-        font-weight: 900; font-size: 15px; margin: 0 0 8px 0; color: {UI_TEXT};
+        font-weight: 900; font-size: 14px; margin: 0 0 8px 0; color: {UI_TEXT};
       }}
       .small-muted {{
-        color:{UI_MUTED}; font-size: 12px;
+        color:{UI_MUTED}; font-size: 11.5px;
       }}
       hr {{
         border: none; height: 1px;
@@ -266,13 +243,13 @@ st.markdown(
 
       .stButton > button,
       .stDownloadButton > button {{
-        border-radius: 14px !important;
+        border-radius: 12px !important;
         border: 1px solid rgba(224,5,24,0.55) !important;
         background: {UI_ACC} !important;
         color: white !important;
-        font-weight: 900 !important;
-        padding: 0.78rem 1rem !important;
-        box-shadow: 0 14px 35px rgba(224,5,24,0.16);
+        font-weight: 800 !important;
+        padding: 0.68rem 0.9rem !important;
+        box-shadow: 0 10px 28px rgba(224,5,24,0.14);
       }}
       .stButton > button:hover,
       .stDownloadButton > button:hover {{
@@ -281,7 +258,7 @@ st.markdown(
       }}
 
       .stTextInput input, .stNumberInput input, .stTextArea textarea, .stSelectbox div[data-baseweb="select"] > div {{
-        border-radius: 14px !important;
+        border-radius: 12px !important;
         border: 1px solid rgba(0,0,0,0.12) !important;
         background: #FFFFFF !important;
         color: #111 !important;
@@ -1167,25 +1144,18 @@ with hR:
     if logo_path_ui:
         st.image(logo_path_ui, width=120)
 
-st.markdown('<div class="stepbar">', unsafe_allow_html=True)
-chips = [("1", "Adresse & Basis"), ("2", "Tabelle & Eckdaten"), ("3", "Bilder"), ("4", "Export")]
-for idx, (n, label) in enumerate(chips, start=1):
-    cls = "stepchip stepchip-active" if st.session_state.step == idx else "stepchip"
-    st.markdown(f"""<div class="{cls}"><span class="dot"></span><span>{n}) {label}</span></div>""", unsafe_allow_html=True)
-st.markdown("</div>", unsafe_allow_html=True)
-
 nav = st.columns(4, gap="small")
 with nav[0]:
-    if st.button("1) Adresse", use_container_width=True):
+    if st.button("Adresse", use_container_width=True):
         set_step(1)
 with nav[1]:
-    if st.button("2) Tabelle", use_container_width=True):
+    if st.button("Tabelle", use_container_width=True):
         set_step(2)
 with nav[2]:
-    if st.button("3) Bilder", use_container_width=True):
+    if st.button("Bilder", use_container_width=True):
         set_step(3)
 with nav[3]:
-    if st.button("4) Export", use_container_width=True):
+    if st.button("Export", use_container_width=True):
         set_step(4)
 
 st.markdown("<hr/>", unsafe_allow_html=True)
@@ -1295,6 +1265,15 @@ CODES = ["WE", "GE", "Zi", "EH", "ST", "GA", "APP"]
 BILLING = {
     "pro_einheit": "NM pro Einheit/Monat (€)",
     "pro_m2": "NM pro m²/Monat (€)",
+}
+CODE_LABELS = {
+    "WE": "Wohnung",
+    "GE": "Gewerbe",
+    "Zi": "Zimmer",
+    "EH": "Einheit",
+    "ST": "Stellplatz",
+    "GA": "Garage",
+    "APP": "Apartment",
 }
 
 def compute_row(row: dict) -> dict:
@@ -1429,7 +1408,7 @@ if st.session_state.step == 2:
     b1, b2 = st.columns([1, 1], gap="large")
     with b1:
         if st.button("➕ Position hinzufügen", use_container_width=True):
-            st.session_state.usage_rows.append({"code": "WE", "label": "Neu", "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""})
+            st.session_state.usage_rows.append({"code": "WE", "label": CODE_LABELS["WE"], "bgf_oi": 0.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 0, "bill": "pro_einheit", "rate": 0.0, "marker": ""})
             st.rerun()
     with b2:
         if st.button("🧹 Alle Positionen leeren", use_container_width=True):
@@ -1444,7 +1423,9 @@ if st.session_state.step == 2:
             code_val = row.get("code", "WE")
             row["code"] = st.selectbox("Kürzel", CODES, index=CODES.index(code_val) if code_val in CODES else 0, key=f"code_{i}")
         with c2:
-            row["label"] = st.text_input("Bezeichnung", value=row.get("label", ""), key=f"label_{i}")
+            fixed_label = CODE_LABELS.get(row["code"], row.get("label", ""))
+            row["label"] = fixed_label
+            st.text_input("Bezeichnung", value=fixed_label, key=f"label_{i}", disabled=True)
         with c3:
             row["marker"] = st.text_input("Marker (optional, z.B. * / **)", value=row.get("marker", ""), key=f"marker_{i}")
         with c4:
