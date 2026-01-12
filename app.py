@@ -124,7 +124,7 @@ def cosimo_login():
     now = time.time()
     if now < st.session_state.cosimo_lock_until:
         wait = int(st.session_state.cosimo_lock_until - now)
-        st.error(f" Zu viele Fehlversuche – bitte {wait} Sekunden warten.")
+        st.error(f"⛔ Zu viele Fehlversuche – bitte {wait} Sekunden warten.")
         st.stop()
 
     st.markdown("<div class='login-card'>", unsafe_allow_html=True)
@@ -173,7 +173,6 @@ if not st.session_state.cosimo_logged_in:
 # ============================================================
 import re
 import math
-import random
 import requests
 from io import BytesIO
 from typing import List, Dict, Tuple, Optional
@@ -1336,20 +1335,50 @@ UNIT_PRESETS = [
     {"id": "GA", "code": "GA", "label": "Garagen"},
 ]
 
-ss_init("active_units", ["WE", "GE"])
+ss_init("active_units", ["WE", "GE", "ST_oi"])
+
+DEFAULT_UNIT_VALUES = {
+    "WE": {
+        "bgf_oi": 3100.0,
+        "bgf_ui": 120.0,
+        "nf": 2600.0,
+        "qty": 48,
+        "bill": "pro_m2",
+        "rate": 15.5,
+        "marker": "",
+    },
+    "GE": {
+        "bgf_oi": 1350.0,
+        "bgf_ui": 90.0,
+        "nf": 1100.0,
+        "qty": 5,
+        "bill": "pro_m2",
+        "rate": 18.0,
+        "marker": "",
+    },
+    "ST_oi": {
+        "bgf_oi": 140.0,
+        "bgf_ui": 0.0,
+        "nf": 0.0,
+        "qty": 40,
+        "bill": "pro_einheit",
+        "rate": 65.0,
+        "marker": "",
+    },
+}
 ss_init(
     "unit_data",
     {
         u["id"]: {
             "code": u["code"],
             "label": u["label"],
-            "bgf_oi": 0.0,
-            "bgf_ui": 0.0,
-            "nf": 0.0,
-            "qty": 0,
-            "bill": "pro_einheit" if u["id"] != "GE" else "pro_m2",
-            "rate": 0.0,
-            "marker": "",
+            "bgf_oi": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("bgf_oi", 0.0),
+            "bgf_ui": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("bgf_ui", 0.0),
+            "nf": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("nf", 0.0),
+            "qty": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("qty", 0),
+            "bill": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("bill", "pro_einheit" if u["id"] != "GE" else "pro_m2"),
+            "rate": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("rate", 0.0),
+            "marker": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("marker", ""),
         }
         for u in UNIT_PRESETS
     },
@@ -1360,83 +1389,6 @@ BILLING = {
     "pro_m2": "NM pro m²/Monat (€)",
 }
 
-def _round_val(val: float, step: float = 1.0) -> float:
-    return round(val / step) * step
-
-def generate_random_unit_data(unit_id: str) -> dict:
-    if unit_id == "WE":
-        return {
-            "qty": random.randint(24, 72),
-            "nf": _round_val(random.uniform(1600, 3600), 5),
-            "bgf_oi": _round_val(random.uniform(1900, 4200), 5),
-            "bgf_ui": _round_val(random.uniform(80, 320), 5),
-            "bill": "pro_m2",
-            "rate": _round_val(random.uniform(12.5, 18.5), 0.1),
-        }
-    if unit_id == "GE":
-        return {
-            "qty": random.randint(3, 10),
-            "nf": _round_val(random.uniform(700, 1900), 5),
-            "bgf_oi": _round_val(random.uniform(820, 2300), 5),
-            "bgf_ui": _round_val(random.uniform(60, 240), 5),
-            "bill": "pro_m2",
-            "rate": _round_val(random.uniform(14.5, 22.5), 0.1),
-        }
-    if unit_id == "Zi":
-        return {
-            "qty": random.randint(90, 170),
-            "nf": _round_val(random.uniform(2300, 5200), 5),
-            "bgf_oi": _round_val(random.uniform(2600, 6000), 5),
-            "bgf_ui": _round_val(random.uniform(40, 240), 5),
-            "bill": "pro_einheit",
-            "rate": _round_val(random.uniform(380, 540), 5),
-        }
-    if unit_id == "EH":
-        return {
-            "qty": random.randint(8, 18),
-            "nf": _round_val(random.uniform(850, 2100), 5),
-            "bgf_oi": _round_val(random.uniform(980, 2500), 5),
-            "bgf_ui": _round_val(random.uniform(40, 180), 5),
-            "bill": "pro_einheit",
-            "rate": _round_val(random.uniform(1200, 2100), 5),
-        }
-    if unit_id == "APP":
-        return {
-            "qty": random.randint(35, 110),
-            "nf": _round_val(random.uniform(950, 2600), 5),
-            "bgf_oi": _round_val(random.uniform(1150, 3000), 5),
-            "bgf_ui": _round_val(random.uniform(40, 200), 5),
-            "bill": "pro_einheit",
-            "rate": _round_val(random.uniform(420, 650), 5),
-        }
-    if unit_id == "ST_oi":
-        return {
-            "qty": random.randint(20, 85),
-            "nf": 0.0,
-            "bgf_oi": _round_val(random.uniform(70, 220), 5),
-            "bgf_ui": 0.0,
-            "bill": "pro_einheit",
-            "rate": _round_val(random.uniform(45, 80), 1),
-        }
-    if unit_id == "ST_ui":
-        return {
-            "qty": random.randint(20, 85),
-            "nf": 0.0,
-            "bgf_oi": 0.0,
-            "bgf_ui": _round_val(random.uniform(70, 240), 5),
-            "bill": "pro_einheit",
-            "rate": _round_val(random.uniform(55, 95), 1),
-        }
-    if unit_id == "GA":
-        return {
-            "qty": random.randint(8, 28),
-            "nf": 0.0,
-            "bgf_oi": _round_val(random.uniform(140, 360), 5),
-            "bgf_ui": 0.0,
-            "bill": "pro_einheit",
-            "rate": _round_val(random.uniform(70, 125), 1),
-        }
-    return {}
 
 def compute_row(row: dict) -> dict:
     code = (row.get("code") or "").strip()
@@ -1623,24 +1575,6 @@ if st.session_state.step == 2:
             st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
     card_end()
 
-    def apply_demo_samples():
-        for unit_id in st.session_state.active_units:
-            row = st.session_state.unit_data.get(unit_id, {})
-            row = st.session_state.unit_data.get(unit_id, {}).copy()
-            row["marker"] = row.get("marker", "")
-            st.session_state.unit_data[unit_id] = row
-            st.session_state[f"bgfoi_{unit_id}"] = float(row.get("bgf_oi", 0.0))
-            st.session_state[f"bgfui_{unit_id}"] = float(row.get("bgf_ui", 0.0))
-            st.session_state[f"nf_{unit_id}"] = float(row.get("nf", 0.0))
-            st.session_state[f"qty_{unit_id}"] = int(row.get("qty", 0))
-            st.session_state[f"bill_{unit_id}"] = row.get("bill", "pro_einheit")
-            st.session_state[f"rate_{unit_id}"] = float(row.get("rate", 0.0))
-            st.session_state[f"marker_{unit_id}"] = row.get("marker", "")
-        st.rerun()
-
-    card_start("Musterwerte für Demo", "Erzeugt plausible Zufallswerte für alle aktivierten Einheiten.")
-    st.button("Muster erstellen", use_container_width=True, on_click=apply_demo_samples)
-
     card_start("Preview: Tabelle / Rechnung", "Nur aktivierte Einheiten werden berücksichtigt.")
     rows, totals = build_table_rows_kurzeln()
 
@@ -1766,7 +1700,7 @@ if st.session_state.step == 3:
 
     nav1, nav2 = st.columns([1, 1], gap="large")
     with nav1:
-        if st.button(" Zurück zu Schritt 2", use_container_width=True):
+        if st.button("← Zurück zu Schritt 2", use_container_width=True):
             set_step(2)
     with nav2:
         if st.button("Weiter zu Schritt 4 →", use_container_width=True):
