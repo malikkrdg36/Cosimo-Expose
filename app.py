@@ -194,6 +194,51 @@ from pptx.oxml.ns import qn
 from openai import OpenAI
 
 # ============================================================
+# Session State Init
+# ============================================================
+def init_state():
+    defaults = {
+        "step": 1,
+        "step2_visited": False,
+        "step3_visited": False,
+        "expose_type": "Intern",
+        "street_full": "Babelsberger Straße 30/32",
+        "city": "Potsdam",
+        "district": "Stadtmitte",
+        "projektart": "Neubau – Mixed Use",
+        "macro_zoom": 9,
+        "micro_zoom": 17,
+        "macro_show_markers": True,
+        "micro_show_markers": True,
+        "site_area_m2": 0.0,
+        "free_footnote": "",
+        "table_selected_cols": ["WE", "GE", "Zi"],
+        "table_rows": [
+            {"WE": 1200.0, "GE": 800.0, "Zi": 45.0},
+            {"WE": 900.0, "GE": 600.0, "Zi": 32.0},
+            {"WE": 1100.0, "GE": 700.0, "Zi": 38.0},
+        ],
+        "table_editor": None,
+        "auto_enhance": True,
+        "bautenstand_text": "Aktueller Bautenstand",
+        "deck_files": None,
+        "visu_files": [],
+        "flur_file": None,
+        "bauten_files": [],
+        "floorplans_files": [],
+        "deckbild_proc": None,
+        "visu_imgs_proc": [],
+        "flurkarte_proc": None,
+        "bauten_imgs_proc": [],
+        "floorplans_proc": [],
+        "aerial_preview_images": [],
+    }
+    for key, value in defaults.items():
+        st.session_state.setdefault(key, value)
+
+init_state()
+
+# ============================================================
 # ✅ LOCALHOST UI — CLEAN (nur Deutsch)
 # ============================================================
 UI_BG = "#F6F7F9"
@@ -1333,25 +1378,44 @@ def get_logo_path_ui() -> Optional[str]:
 # ============================================================
 # Step navigation
 # ============================================================
-if "step" not in st.session_state:
-    st.session_state.step = 1
-if "step2_visited" not in st.session_state:
-    st.session_state.step2_visited = False
-if "step3_visited" not in st.session_state:
-    st.session_state.step3_visited = False
-
 def set_step(n: int):
     st.session_state.step = int(n)
 
+def step_label(step_id: int) -> str:
+    labels = {
+        1: "Adresse",
+        2: "Tabelle",
+        3: "Bilder",
+        4: "Export",
+    }
+    return labels.get(step_id, f"Schritt {step_id}")
+
 def is_step1_complete() -> bool:
-    return bool(st.session_state.street_full and st.session_state.city)
+    street_full = (st.session_state.get("street_full") or "").strip()
+    city = (st.session_state.get("city") or "").strip()
+    projektart = (st.session_state.get("projektart") or "").strip()
+    return bool(street_full) and bool(city) and bool(projektart)
 
 def is_step2_complete() -> bool:
-    return bool(st.session_state.step2_visited)
+    return is_step1_complete() and bool(st.session_state.get("step2_visited")) and bool(st.session_state.get("table_selected_cols"))
 
 def is_step3_complete() -> bool:
-    return bool(st.session_state.step3_visited)
+    return is_step2_complete() and bool(st.session_state.get("step3_visited"))
 
+# ============================================================
+# Fixed company data
+# ============================================================
+company_name = "Cosimo Investment Group GmbH"
+company_street = "Stapeltor 8"
+company_zip_city = "47051 Duisburg"
+company_phone = "T +49 203 92960-0"
+company_web = "www.cosimo-group.de"
+company_email = "info@cosimo-group.de"
+company_register = "Amtsgericht Duisburg · HRB 7035"
+
+# ============================================================
+# Header shell
+# ============================================================
 logo_path_ui = get_logo_path_ui()
 
 st.markdown('<div class="cos-shell">', unsafe_allow_html=True)
@@ -1372,17 +1436,6 @@ with hL:
 with hR:
     if logo_path_ui:
         st.image(logo_path_ui, width=120)
-
-if "expose_type" not in st.session_state:
-    st.session_state.expose_type = "Intern"
-if "street_full" not in st.session_state:
-    st.session_state.street_full = "Babelsberger Straße 30/32"
-if "city" not in st.session_state:
-    st.session_state.city = "Potsdam"
-if "district" not in st.session_state:
-    st.session_state.district = "Stadtmitte"
-if "projektart" not in st.session_state:
-    st.session_state.projektart = "Neubau – Mixed Use"
 
 step1_done = is_step1_complete()
 step2_done = is_step2_complete()
@@ -1414,10 +1467,6 @@ elif st.session_state.step > 3 and not step3_done:
 # ============================================================
 # Session init helper
 # ============================================================
-def ss_init(key, value):
-    if key not in st.session_state:
-        st.session_state[key] = value
-
 def card_start(title: str, desc: str = ""):
     st.markdown("<div class='cos-card'>", unsafe_allow_html=True)
     st.markdown(f"<div class='cos-card-title'>{title}</div>", unsafe_allow_html=True)
@@ -1431,214 +1480,163 @@ def card_end():
 # Step 1 — Adresse & Basis + Karten-Zoom + Marker-Schalter
 # (Hausnummerfeld entfernt -> Straße inkl. Hausnummer)
 # ============================================================
-ss_init("expose_type", "Intern")
-ss_init("street_full", "Babelsberger Straße 30/32")
-ss_init("city", "Potsdam")
-ss_init("district", "Stadtmitte")
-ss_init("projektart", "Neubau – Mixed Use")
-ss_init("macro_zoom", 10)
-ss_init("micro_zoom", 15)
-ss_init("macro_show_markers", True)
-ss_init("micro_show_markers", True)
-
-def draw_address_summary():
-    st.markdown("<div class='cos-card'>", unsafe_allow_html=True)
-    st.markdown("<div class='cos-card-title'>Adresse · Zusammenfassung</div>", unsafe_allow_html=True)
-    st.markdown(f"<div><b>Straße:</b> {st.session_state.street_full}</div>", unsafe_allow_html=True)
-    st.markdown(f"<div><b>Stadt:</b> {st.session_state.city}</div>", unsafe_allow_html=True)
-    st.markdown(f"<div><b>Stadtteil:</b> {st.session_state.district}</div>", unsafe_allow_html=True)
-    st.markdown(f"<div><b>Projektart:</b> {st.session_state.projektart}</div>", unsafe_allow_html=True)
-    st.markdown("</div>", unsafe_allow_html=True)
-
 if st.session_state.step == 1:
-    card_start("1) Adresse & Basisdaten", "Bitte die Pflichtfelder ausfüllen.")
-    c1, c2 = st.columns([1, 1], gap="large")
-    with c1:
-        st.session_state.street_full = st.text_input("Straße + Hausnummer", value=st.session_state.street_full)
-        st.session_state.city = st.text_input("Stadt", value=st.session_state.city)
-        st.session_state.district = st.text_input("Stadtteil", value=st.session_state.district)
-    with c2:
-        st.session_state.projektart = st.text_input("Projektart / Nutzung", value=st.session_state.projektart)
-        st.session_state.macro_zoom = st.number_input("Makro Zoom", 1, 20, value=int(st.session_state.macro_zoom), step=1)
-        st.session_state.micro_zoom = st.number_input("Mikro Zoom", 1, 20, value=int(st.session_state.micro_zoom), step=1)
-        st.session_state.macro_show_markers = st.checkbox("Makro: POIs anzeigen", value=bool(st.session_state.macro_show_markers))
-        st.session_state.micro_show_markers = st.checkbox("Mikro: POIs anzeigen", value=bool(st.session_state.micro_show_markers))
+    card_start("1) Adresse & Basis", "Zentrale Projektdaten für die Titelseiten und Karten.")
+    st.selectbox(
+        "Exposé-Typ",
+        ["Intern", "Banken"],
+        index=0 if st.session_state.expose_type == "Intern" else 1,
+        key="expose_type",
+    )
+    if st.session_state.expose_type == "Banken":
+        st.info("Hinweis: Banken-Exposé folgt später.")
 
-    if st.button("Adresse prüfen", use_container_width=True):
-        try:
-            addr = full_address_for_maps(st.session_state.street_full, st.session_state.city)
-            lat, lng, formatted = geocode(addr)
-            st.success(f"Adresse gefunden: {formatted}")
-        except Exception as e:
-            st.error(f"Adresse nicht gefunden: {e}")
+    a1, a3, a4 = st.columns([1.55, 1.0, 1.0], gap="large")
+    with a1:
+        st.text_input("Straße inkl. Hausnummer", value=st.session_state.street_full, key="street_full")
+    with a3:
+        st.text_input("Stadt", value=st.session_state.city, key="city")
+    with a4:
+        st.text_input("Stadtteil/Bezirk", value=st.session_state.district, key="district")
+
+    st.text_input("Projektart (Titel)", value=st.session_state.projektart, key="projektart")
     card_end()
 
-    if is_step1_complete():
-        draw_address_summary()
+    card_start("Karten-Einstellung", "Zoom + optionale Distanzpunkte. Die Zielscheibe (Standort) wird immer angezeigt.")
+    z1, z2 = st.columns([1, 1], gap="large")
+    with z1:
+        st.slider("Makrolage: Zoom (weiter weg = kleinere Zahl)", min_value=4, max_value=16, value=int(st.session_state.macro_zoom), key="macro_zoom")
+    with z2:
+        st.slider("Mikrolage: Zoom (näher dran = größere Zahl)", min_value=14, max_value=20, value=int(st.session_state.micro_zoom), key="micro_zoom")
+
+    c1, c2 = st.columns([1, 1], gap="large")
+    with c1:
+        st.checkbox("Makrolage: Distanzen anzeigen (1–6)", value=bool(st.session_state.macro_show_markers), key="macro_show_markers")
+    with c2:
+        st.checkbox("Mikrolage: Distanzen anzeigen (1–6)", value=bool(st.session_state.micro_show_markers), key="micro_show_markers")
+    card_end()
+
+    card_start("Karten-Vorschau", "Vorschau entspricht der PowerPoint (Hybrid-Karte).")
+
+    try:
+        lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
+        macro_pois = pick_pois_for_macro(lat, lng)
+        micro_pois = pick_pois_for_micro(lat, lng)
+
+        pL, pR = st.columns([1, 1], gap="large")
+        with pL:
+            st.markdown("<div class='small-muted'><b>Makrolage</b></div>", unsafe_allow_html=True)
+            m = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.macro_zoom), pois=macro_pois, show_distances=bool(st.session_state.macro_show_markers))
+            st.image(m, use_container_width=True)
+        with pR:
+            st.markdown("<div class='small-muted'><b>Mikrolage</b></div>", unsafe_allow_html=True)
+            mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
+            st.image(mi, use_container_width=True)
+        st.session_state["aerial_preview_images"] = [m, mi]
+        if st.session_state.get("aerial_preview_images"):
+            st.markdown("<div class='small-muted'><b>Luftbild-Vorschau</b></div>", unsafe_allow_html=True)
+            imgs = st.session_state.get("aerial_preview_images") or []
+            cols = st.columns(3, gap="small")
+            for idx, img in enumerate(imgs):
+                with cols[idx % 3]:
+                    st.image(img, use_container_width=True)
+    except Exception as e:
+        st.error(f"Karten-Vorschau nicht möglich: {e}")
+    card_end()
 
 # ============================================================
-# Step 2 — Tabelle (Eckdaten)
+# Step 2 — Tabelle / Eckdaten (Dynamische Spalten)
 # ============================================================
-def get_default_table_rows():
-    header = ["Nutzung", "BGF o.i.", "BGF u.i.", "NF", "Anzahl", "Abrechnung", "Ansatz", "m² / Stk", "NM/Monat", "NME p.a."]
-    rows = [
-        ["Wohnen", 0, 0, 0, 0, "m²", 0, 0, 0, 0],
-        ["Einzelhandel", 0, 0, 0, 0, "m²", 0, 0, 0, 0],
-        ["Büro", 0, 0, 0, 0, "m²", 0, 0, 0, 0],
-        ["Gastro", 0, 0, 0, 0, "m²", 0, 0, 0, 0],
-        ["Sonstige", 0, 0, 0, 0, "m²", 0, 0, 0, 0],
-    ]
-    return [header] + rows
+TABLE_COLUMNS = ["WE", "GE", "Zi", "EH", "ST", "GA", "APP"]
 
-BILLING = {
-    "m²": "€/m²/Monat",
-    "Stk": "€/Stk/Monat",
-    "Pauschal": "€/Monat",
-}
+def _ensure_table_rows(selected_cols: List[str]) -> List[Dict]:
+    rows = st.session_state.get("table_rows") or []
+    updated = []
+    for row in rows:
+        new_row = {col: float(row.get(col, 0.0) or 0.0) for col in selected_cols}
+        updated.append(new_row)
+    if not updated:
+        updated = [{col: 0.0 for col in selected_cols} for _ in range(3)]
+    return updated
 
-def is_step2_complete() -> bool:
-    return bool(st.session_state.get("step2_visited", False))
+def build_table_rows_kurzeln() -> Tuple[List[List[str]], Dict[str, float]]:
+    cols = st.session_state.get("table_selected_cols") or []
+    rows = st.session_state.get("table_rows") or []
+    header = ["Position"] + cols + ["Summe"]
+    table_rows = [header]
 
-def build_table_rows_kurzeln():
-    header = ["Nutzung", "BGF o.i.", "BGF u.i.", "NF", "Anzahl", "Abrechnung", "Ansatz", "m² / Stk", "NM/Monat", "NME p.a."]
-    rows = [header]
+    col_totals = {col: 0.0 for col in cols}
+    grand_total = 0.0
+    for idx, row in enumerate(rows, start=1):
+        row_sum = 0.0
+        out_row = [f"Zeile {idx}"]
+        for col in cols:
+            val = float(row.get(col, 0.0) or 0.0)
+            row_sum += val
+            col_totals[col] += val
+            out_row.append(num_de(val, 0))
+        out_row.append(num_de(row_sum, 0))
+        table_rows.append(out_row)
+        grand_total += row_sum
 
-    sum_bgf = 0.0
-    sum_nf = 0.0
-    sum_nm_month = 0.0
-    sum_nme = 0.0
+    total_row = ["Summe"] + [num_de(col_totals[col], 0) for col in cols] + [num_de(grand_total, 0)]
+    table_rows.append(total_row)
 
-    for unit_id, row in st.session_state.unit_data.items():
-        if not row.get("active", True):
-            continue
-
-        name = row.get("name", "").strip() or "—"
-        bgf_oi = float(row.get("bgf_oi", 0) or 0)
-        bgf_ui = float(row.get("bgf_ui", 0) or 0)
-        nf = float(row.get("nf", 0) or 0)
-        qty = float(row.get("qty", 0) or 0)
-        bill = row.get("bill", "m²")
-        rate = float(row.get("rate", 0) or 0)
-        marker = row.get("marker", "")
-
-        factor = nf if bill == "m²" else qty if bill == "Stk" else 1.0
-        nm_month = factor * rate
-        nme = nm_month * 12.0
-
-        sum_bgf += (bgf_oi + bgf_ui)
-        sum_nf += nf
-        sum_nm_month += nm_month
-        sum_nme += nme
-
-        rows.append(
-            [
-                name + marker,
-                num_de(bgf_oi, 0),
-                num_de(bgf_ui, 0),
-                num_de(nf, 0),
-                num_de(qty, 0),
-                BILLING.get(bill, bill),
-                num_de(rate, 2),
-                num_de(factor, 0),
-                euro(nm_month, 0),
-                euro(nme, 0),
-            ]
-        )
-
-    rows.append(
-        [
-            "Summe",
-            "",
-            "",
-            area(sum_nf, 0),
-            "",
-            "",
-            "",
-            "",
-            euro(sum_nm_month, 0),
-            euro(sum_nme, 0),
-        ]
-    )
-
-    totals = {"sum_bgf": sum_bgf, "sum_nf": sum_nf, "sum_nm_month": sum_nm_month, "sum_nme": sum_nme}
-    return rows, totals
-
-if "unit_data" not in st.session_state:
-    st.session_state.unit_data = {}
+    totals = {
+        "sum_bgf": float(grand_total),
+        "sum_nf": float(grand_total),
+        "sum_nm_month": 0.0,
+        "sum_nme": 0.0,
+    }
+    return table_rows, totals
 
 if st.session_state.step == 2:
     st.session_state.step2_visited = True
-    card_start("2) Eckdaten / Tabelle", "Bitte die Nutzungen befüllen – Summe wird automatisch berechnet.")
+    card_start("2) Tabelle / Eckdaten", "Erst Spalten auswählen, dann Werte eintragen.")
 
-    units = [
-        ("Wohnen", "Wohnen"),
-        ("Einzelhandel", "Einzelhandel"),
-        ("Büro", "Büro"),
-        ("Gastro", "Gastronomie"),
-        ("Sonstige", "Sonstige Nutzung"),
-    ]
-
-    for unit_id, label in units:
-        if unit_id not in st.session_state.unit_data:
-            st.session_state.unit_data[unit_id] = {
-                "active": True,
-                "name": label,
-                "bgf_oi": 0.0,
-                "bgf_ui": 0.0,
-                "nf": 0.0,
-                "qty": 0.0,
-                "bill": "m²",
-                "rate": 0.0,
-                "marker": "",
-            }
-
-        row = st.session_state.unit_data[unit_id]
-        with st.expander(label, expanded=True):
-            c1, c2, c3 = st.columns([1.1, 1.1, 1.1], gap="large")
-            with c1:
-                row["active"] = st.checkbox("Einheit aktiv", value=bool(row.get("active", True)), key=f"active_{unit_id}")
-                row["name"] = st.text_input("Nutzung / Label", value=row.get("name", label), key=f"name_{unit_id}")
-            with c2:
-                row["bgf_oi"] = st.number_input("BGF o.i. (m²)", 0.0, key=f"bgfoi_{unit_id}")
-            with c3:
-                row["bgf_ui"] = st.number_input("BGF u.i. (m²)", 0.0, key=f"bgfui_{unit_id}")
-
-            d1, d2, d3, d4 = st.columns([1, 1, 1, 1], gap="large")
-            with d1:
-                row["nf"] = st.number_input("NF (m²)", 0.0, key=f"nf_{unit_id}")
-            with d2:
-                row["qty"] = st.number_input("Anzahl", 0, key=f"qty_{unit_id}")
-            with d3:
-                row["bill"] = st.selectbox(
-                    "Abrechnung",
-                    list(BILLING.keys()),
-                    format_func=lambda k: BILLING[k],
-                    key=f"bill_{unit_id}",
-                )
-            with d4:
-                row["rate"] = st.number_input(BILLING.get(row["bill"], "Ansatz"), 0.0, key=f"rate_{unit_id}")
-
-            e1, e2, e3 = st.columns([1, 1, 1], gap="large")
-            with e1:
-                row["marker"] = st.text_input("Marker (optional, z.B. * / **)", key=f"marker_{unit_id}")
-
-            st.session_state.unit_data[unit_id] = row
-            st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
+    st.multiselect(
+        "Spalten auswählen",
+        TABLE_COLUMNS,
+        default=st.session_state.table_selected_cols,
+        key="table_selected_cols",
+    )
+    selected_cols = st.session_state.get("table_selected_cols") or []
+    st.session_state.table_rows = _ensure_table_rows(selected_cols)
     card_end()
 
-    card_start("Preview: Tabelle / Rechnung", "Nur aktivierte Einheiten werden berücksichtigt.")
-    rows, totals = build_table_rows_kurzeln()
+    card_start("Grundstück", "Grundstücksangaben.")
+    st.number_input("Grundstücksfläche (m²)", 0.0, value=float(st.session_state.site_area_m2), key="site_area_m2")
+    st.metric("Grundstück", area(st.session_state.site_area_m2, 0) if st.session_state.site_area_m2 else "—")
+    card_end()
 
+    card_start("Eingaben", "Daten nach Spaltenauswahl editieren.")
+    if not selected_cols:
+        st.markdown("<div class='small-muted'>Bitte mindestens eine Spalte auswählen.</div>", unsafe_allow_html=True)
+    else:
+        st.data_editor(
+            st.session_state.table_rows,
+            use_container_width=True,
+            num_rows="fixed",
+            key="table_editor",
+        )
+        if st.session_state.get("table_editor") is not None:
+            st.session_state.table_rows = _ensure_table_rows(selected_cols)
+            for idx, row in enumerate(st.session_state.table_editor):
+                for col in selected_cols:
+                    st.session_state.table_rows[idx][col] = float(row.get(col, 0.0) or 0.0)
+    card_end()
+
+    card_start("Preview: Tabelle / Rechnung", "Auswahl und Summen.")
+    rows, totals = build_table_rows_kurzeln()
     kk1, kk2, kk3, kk4 = st.columns(4, gap="large")
     with kk1:
-        st.metric("BGF gesamt", area(totals["sum_bgf"], 0) if totals["sum_bgf"] else "—")
+        st.metric("Summe gesamt", num_de(totals["sum_bgf"], 0) if totals["sum_bgf"] else "—")
     with kk2:
-        st.metric("NF gesamt", area(totals["sum_nf"], 0) if totals["sum_nf"] else "—")
+        st.metric("Summe Zeilen", num_de(totals["sum_nf"], 0) if totals["sum_nf"] else "—")
     with kk3:
         st.metric("NM / Monat", euro(totals["sum_nm_month"], 0) if totals["sum_nm_month"] else "—")
     with kk4:
         st.metric("NME p.a.", euro(totals["sum_nme"], 0) if totals["sum_nme"] else "—")
-
     header = rows[0]
     body = rows[1:]
     table_as_dicts = [dict(zip(header, r + [""] * (len(header) - len(r)))) for r in body]
@@ -1646,7 +1644,7 @@ if st.session_state.step == 2:
     card_end()
 
     card_start("Freie Fußnote", "Optionaler Zusatz für die Tabelle.")
-    st.session_state.free_footnote = st.text_area("Fußnote(n) (frei)", value=st.session_state.free_footnote, height=90)
+    st.text_area("Fußnote(n) (frei)", value=st.session_state.free_footnote, height=90, key="free_footnote")
     card_end()
 
 # ============================================================
@@ -1691,48 +1689,36 @@ def render_cover_preview(title: str, img_bytes: Optional[bytes], height: int = 1
         unsafe_allow_html=True,
     )
 
-ss_init("deckbild", None)
-ss_init("visu_imgs", [])
-ss_init("flurkarte", None)
-ss_init("bauten_imgs", [])
-ss_init("floorplans", [])
-ss_init("bautenstand_text", "Aktueller Bautenstand")
-ss_init("auto_enhance", True)
-ss_init("deckbild_proc", None)
-ss_init("visu_imgs_proc", [])
-ss_init("flurkarte_proc", None)
-ss_init("bauten_imgs_proc", [])
-ss_init("floorplans_proc", [])
-
 if st.session_state.step == 3:
     st.session_state.step3_visited = True
     card_start("3) Bilder & Medien", "Uploads werden automatisch optimiert und in der Vorschau angezeigt.")
 
-    st.session_state.auto_enhance = st.checkbox(
+    st.checkbox(
         "Bilder automatisch verbessern (empfohlen)",
         value=bool(st.session_state.auto_enhance),
-        key="auto_enhance_toggle",
+        key="auto_enhance",
     )
 
-    st.session_state.bautenstand_text = st.text_input(
+    st.text_input(
         "",
         value=st.session_state.bautenstand_text,
         placeholder="Aktueller Bautenstand",
         label_visibility="collapsed",
+        key="bautenstand_text",
     )
     card_end()
 
     card_start("Uploads", "Dateien für Exposé und Visualisierungen.")
     upA, upB = st.columns([1.05, 1.0], gap="large")
     with upA:
-        deckbild = st.file_uploader("Deckblatt-Bild", ["png", "jpg", "jpeg"], key="deck")
+        deckbild = st.file_uploader("Deckblatt-Bild", ["png", "jpg", "jpeg"], key="deck_uploader")
         visu_imgs = st.file_uploader(
             "Visualisierungen (mehrere) – automatische Verteilung",
             ["png", "jpg", "jpeg"],
             accept_multiple_files=True,
-            key="visus",
+            key="visus_uploader",
         )
-        flurkarte = st.file_uploader("Flurkarte (optional)", ["png", "jpg", "jpeg"], key="flur")
+        flurkarte = st.file_uploader("Flurkarte (optional)", ["png", "jpg", "jpeg"], key="flur_uploader")
 
         show_filenames([deckbild] if deckbild else [], "Deckblatt")
         show_filenames(visu_imgs or [], "Visualisierungen")
@@ -1743,117 +1729,194 @@ if st.session_state.step == 3:
             "Bilder (Bautenstand/Objekt) – bis 8 pro Folie",
             ["png", "jpg", "jpeg"],
             accept_multiple_files=True,
-            key="bauten",
+            key="bauten_uploader",
         )
-        floorplans = st.file_uploader("Grundrisse (mehrere)", ["png", "jpg", "jpeg"], accept_multiple_files=True, key="floorplans")
-
-        show_filenames(bauten_imgs or [], "Bautenstand")
+        floorplans = st.file_uploader(
+            "Grundrisse (mehrere) – pro Folie 1",
+            ["png", "jpg", "jpeg"],
+            accept_multiple_files=True,
+            key="floorplans_uploader",
+        )
+        show_filenames(bauten_imgs or [], "Bilderstrecke")
         show_filenames(floorplans or [], "Grundrisse")
     card_end()
 
-    if st.button("Bilder optimieren & Vorschau", use_container_width=True):
-        st.session_state.deckbild = deckbild
-        st.session_state.visu_imgs = visu_imgs
-        st.session_state.flurkarte = flurkarte
-        st.session_state.bauten_imgs = bauten_imgs
-        st.session_state.floorplans = floorplans
+    st.session_state.deck_files = deckbild
+    st.session_state.visu_files = visu_imgs or []
+    st.session_state.flur_file = flurkarte
+    st.session_state.bauten_files = bauten_imgs or []
+    st.session_state.floorplans_files = floorplans or []
 
-        enhance = bool(st.session_state.get("auto_enhance", True))
+    enhance = bool(st.session_state.auto_enhance)
 
-        deck_bytes = preprocess_image(deckbild, 3200, 2100, max_px=3000, enhance=enhance)
-        flur_bytes = preprocess_image(flurkarte, 3600, 2200, max_px=3000, enhance=enhance)
-        visu_bytes_list = []
-        for u in (visu_imgs or []):
-            processed = preprocess_image(u, 3200, 1800, max_px=3000, enhance=enhance)
-            if processed:
-                visu_bytes_list.append(processed)
+    st.session_state.deckbild_proc = preprocess_image(deckbild, 3200, 2100, max_px=3000, enhance=enhance) if deckbild else None
+    st.session_state.flurkarte_proc = preprocess_image(flurkarte, 3600, 2200, max_px=3000, enhance=enhance) if flurkarte else None
 
-        bauten_bytes_list = []
-        for u in (bauten_imgs or []):
-            processed = preprocess_image(u, 2400, 1500, max_px=3000, enhance=enhance)
-            if processed:
-                bauten_bytes_list.append(processed)
+    st.session_state.visu_imgs_proc = []
+    for u in (visu_imgs or []):
+        processed = preprocess_image(u, 3200, 1800, max_px=3000, enhance=enhance)
+        if processed:
+            st.session_state.visu_imgs_proc.append(processed)
 
-        floorplan_bytes_list = []
-        for u in (floorplans or []):
-            processed = preprocess_image(u, 3600, 2200, max_px=3000, enhance=enhance)
-            if processed:
-                floorplan_bytes_list.append(processed)
+    st.session_state.bauten_imgs_proc = []
+    for u in (bauten_imgs or []):
+        processed = preprocess_image(u, 2400, 1500, max_px=3000, enhance=enhance)
+        if processed:
+            st.session_state.bauten_imgs_proc.append(processed)
 
-        st.session_state.deckbild_proc = deck_bytes
-        st.session_state.visu_imgs_proc = visu_bytes_list
-        st.session_state.flurkarte_proc = flur_bytes
-        st.session_state.bauten_imgs_proc = bauten_bytes_list
-        st.session_state.floorplans_proc = floorplan_bytes_list
+    st.session_state.floorplans_proc = []
+    for u in (floorplans or []):
+        processed = preprocess_image(u, 3600, 2200, max_px=3000, enhance=enhance)
+        if processed:
+            st.session_state.floorplans_proc.append(processed)
 
-    deckbild = st.session_state.get("deckbild", None)
-    visu_imgs = st.session_state.get("visu_imgs", [])
-    flurkarte = st.session_state.get("flurkarte", None)
-    bauten_imgs = st.session_state.get("bauten_imgs", [])
-    floorplans = st.session_state.get("floorplans", [])
-
-    if deckbild or visu_imgs or flurkarte or bauten_imgs or floorplans:
-        card_start("Preview", "So werden die Bilder in PPTX übernommen.")
-        left, right = st.columns([1, 1], gap="large")
-
-        deck_proc = st.session_state.deckbild_proc
-        flur_proc = st.session_state.flurkarte_proc
-        visu_proc = st.session_state.visu_imgs_proc
-        bauten_proc = st.session_state.bauten_imgs_proc
-        floor_proc = st.session_state.floorplans_proc
-
-        with left:
-            render_cover_preview("Deckblatt", deck_proc, height=200)
-            render_cover_preview("Flurkarte", flur_proc, height=200)
-        with right:
-            first_visu = visu_proc[0] if visu_proc else None
-            first_bauten = bauten_proc[0] if bauten_proc else None
-            render_cover_preview("Visualisierung", first_visu, height=200)
-            render_cover_preview("Bautenstand", first_bauten, height=200)
-        card_end()
+    card_start("Vorschau (Cover)", "Bilder werden im Format „Cover“ dargestellt (ohne Verzerrung).")
+    prev_cols = st.columns(2, gap="large")
+    with prev_cols[0]:
+        render_cover_preview("Deckblatt", st.session_state.deckbild_proc, height=200)
+        render_cover_preview("Flurkarte", st.session_state.flurkarte_proc, height=200)
+    with prev_cols[1]:
+        first_visu = st.session_state.visu_imgs_proc[0] if st.session_state.visu_imgs_proc else None
+        first_bauten = st.session_state.bauten_imgs_proc[0] if st.session_state.bauten_imgs_proc else None
+        render_cover_preview("Visualisierung", first_visu, height=200)
+        render_cover_preview("Bautenstand", first_bauten, height=200)
+    card_end()
 
 # ============================================================
-# Step 4 — Export
+# PPTX BUILD — HELPERS
 # ============================================================
-# PPTX GENERATION
+def build_company_lines_for_businesscard(managing_director: str) -> List[str]:
+    lines = []
+    if company_name:
+        lines.append(company_name)
+    if company_street:
+        lines.append(company_street)
+    if company_zip_city:
+        lines.append(company_zip_city)
+    if company_phone:
+        lines.append(company_phone)
+    if company_email:
+        lines.append(company_email)
+    if company_web:
+        lines.append(company_web)
+    if managing_director:
+        lines.append(managing_director)
+    return lines[:9]
+
+def build_project_description_text_kurzeln() -> str:
+    rows, totals = build_table_rows_kurzeln()
+
+    facts = {
+        "Adresse": f"{st.session_state.street_full}, {st.session_state.city} ({st.session_state.district})",
+        "Projektart": st.session_state.projektart,
+        "BGF gesamt (m²)": float(totals["sum_bgf"] or 0.0),
+        "NF gesamt (m²)": float(totals["sum_nf"] or 0.0),
+        "NM / Monat (€)": float(totals["sum_nm_month"] or 0.0),
+        "NME p.a. (€)": float(totals["sum_nme"] or 0.0),
+        "Grundstück (m²)": float(st.session_state.site_area_m2 or 0.0),
+        "Positionen": rows[1:-1],
+    }
+
+    prompt = (
+        "Schreibe einen professionellen, bankfähigen Fließtext (1 Absatz, 95–130 Wörter) "
+        "für die Exposé-Seite „Vorhabensbeschreibung / Eckdaten“. "
+        "Nutze ausschließlich die Daten. Keine Bulletpoints, keine Sternchen. Erfinde nichts.\n\n"
+        f"Daten:\n{facts}\n\n"
+        "Hinweis: Wenn Werte 0/leer sind, formuliere neutral ohne Zahlen."
+    )
+    return sanitize_ai(ai_text(prompt), max_chars=950)
+
+def build_company_about_text_extra(expose_type: str, managing_director: str) -> str:
+    facts = {
+        "Unternehmen": company_name,
+        "Sitz": company_zip_city,
+        "Register": company_register,
+        "Geschäftsführer": managing_director,
+        "Website": company_web,
+        "Exposé-Typ": expose_type,
+    }
+    prompt = (
+        "Schreibe einen kurzen, bankfähigen Zusatzabsatz (max. 70–90 Wörter) "
+        "zur Unternehmensbeschreibung. Keine Bulletpoints. Keine erfundenen Zahlen. "
+        "Neutral, seriös, passend für ein Immobilien-Exposé.\n\n"
+        f"Daten:\n{facts}"
+    )
+    return sanitize_ai(ai_text(prompt), max_chars=900)
+
 # ============================================================
-def build_pptx():
+# PPTX BUILD
+# ============================================================
+def build_pptx() -> Tuple[BytesIO, str]:
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
+    W, H = 13.333, 7.5
 
-    W = 13.333
-    H = 7.5
-    M = 0.40
+    BG = PALETTE["BG"]
+    LINEC = PALETTE["LINE"]
+    ACC = PALETTE["ACC"]
+    GREY = PALETTE["GREY"]
+    SOFT = PALETTE["SOFT"]
+    TEXT = PALETTE["TEXT_DARK"]
+    TILE = PALETTE["TILE"]
 
+    logo_png = build_logo_png()
+
+    nowb = datetime.now(ZoneInfo("Europe/Berlin"))
+    stand_val = nowb.strftime("%d.%m.%Y")
+
+    TOP_H = 1.05
+
+    # ✅ Einheitliche Ränder (links/rechts/oben/unten konsistent)
+    M = 0.35
     CONTENT_X = M
-    CONTENT_W = W - 2 * M
+    RIGHT_MARGIN = M
+    CONTENT_W = W - CONTENT_X - RIGHT_MARGIN
 
-    BG = BG_LIGHT
-    SOFT = SOFT_LIGHT
-    TILE = TILE_LIGHT
-    LINEC = LINE_LIGHT
-    TEXT = TEXT_DARK
-    GREY = TEXT_MUTED
-    ACC = ACC_RED
-
-    logo = build_logo_png()
-    stand_val = datetime.now(ZoneInfo("Europe/Berlin")).strftime("%d.%m.%Y")
-
-    def header2(slide, title, subtitle=""):
+    def apply_slide_background(slide):
+        if BACKGROUND_IMAGE_PATH and os.path.exists(BACKGROUND_IMAGE_PATH):
+            slide.shapes.add_picture(BACKGROUND_IMAGE_PATH, Inches(0), Inches(0), width=Inches(W), height=Inches(H))
+            return True
         set_bg(slide, BG)
-        rect(slide, CONTENT_X, 0.25, CONTENT_W, 0.88, fill=TILE, line=LINEC, lw=1)
-        rect(slide, CONTENT_X, 0.25, 0.08, 0.88, fill=ACC, line=ACC, lw=0)
-        add_textbox(slide, CONTENT_X + 0.20, 0.36, CONTENT_W - 0.40, 0.50, title, size=18, bold=True, color=TEXT)
-        if subtitle:
-            add_textbox(slide, CONTENT_X + 0.20, 0.73, CONTENT_W - 0.40, 0.30, subtitle, size=10.5, color=GREY)
-        add_logo(slide, logo)
+        return False
 
-    deckbild = st.session_state.get("deckbild", None)
-    visu_imgs = st.session_state.get("visu_imgs", [])
-    flurkarte = st.session_state.get("flurkarte", None)
-    bauten_imgs = st.session_state.get("bauten_imgs", [])
-    floorplans = st.session_state.get("floorplans", [])
+    def header2(slide, title_txt: str, subtitle_txt: str = ""):
+        apply_slide_background(slide)
+        rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
+
+        add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
+        if subtitle_txt:
+            add_textbox(slide, CONTENT_X, 0.70, 9.10, 0.30, subtitle_txt, size=11.0, color=GREY)
+
+        add_logo(slide, logo_png, slide_w=W, x_override=W - RIGHT_MARGIN - 2.00, y_override=0.22, w_override=2.00, h_override=0.70)
+
+    def kpi_row_1x4(slide, tiles: List[Tuple[str, str]], x0, y0, w, h):
+        gapx = 0.20
+        cell_w = (w - gapx * 3) / 4
+        for i in range(4):
+            x = x0 + i * (cell_w + gapx)
+            rect(slide, x, y0, cell_w, h, fill=TILE, line=LINEC, lw=1)
+            rect(slide, x, y0, 0.08, h, fill=ACC, line=ACC, lw=0)
+            label, value = tiles[i] if i < len(tiles) else ("", "—")
+            add_textbox(slide, x + 0.18, y0 + 0.14, cell_w - 0.30, 0.30, label, size=10.6, color=GREY, bold=True, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE)
+            add_3d_value(slide, x + 0.18, y0 + 0.42, cell_w - 0.30, h - 0.55, value, size=24, main=TEXT, shadow=RGBColor(220, 220, 220), dx=0.02, dy=0.02, bold=False, align=PP_ALIGN.LEFT)
+
+    def company_businesscard_overlay(slide, x, y, w, h, lines: List[str], show_title: bool = True):
+        card = rect(slide, x, y, w, h, fill=TILE, line=LINEC, lw=1)
+        _set_shape_fill_transparency(card, alpha=0.12)
+        rect(slide, x, y, 0.08, h, fill=ACC, line=ACC, lw=0)
+
+        if show_title:
+            add_textbox(slide, x + 0.16, y + 0.14, w - 0.26, 0.28, "Unternehmen", size=11.0, bold=True, color=TEXT)
+            add_text_autofit(slide, x + 0.16, y + 0.44, w - 0.26, h - 0.56, "\n".join(lines), start_size=11.0, min_size=8.2, color=TEXT, align=PP_ALIGN.LEFT)
+        else:
+            add_text_autofit(slide, x + 0.16, y + 0.14, w - 0.26, h - 0.26, "\n".join(lines), start_size=11.0, min_size=8.2, color=TEXT, align=PP_ALIGN.LEFT)
+
+    deckbild = st.session_state.get("deck_files", None)
+    visu_imgs = st.session_state.get("visu_files", [])
+    flurkarte = st.session_state.get("flur_file", None)
+    bauten_imgs = st.session_state.get("bauten_files", [])
+    floorplans = st.session_state.get("floorplans_files", [])
 
     enhance = bool(st.session_state.get("auto_enhance", True))
 
