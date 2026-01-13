@@ -173,6 +173,7 @@ if not st.session_state.cosimo_logged_in:
 # ============================================================
 import re
 import math
+import base64
 import requests
 from io import BytesIO
 from typing import List, Dict, Tuple, Optional
@@ -180,7 +181,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from PIL import Image as PILImage
-from PIL import ImageDraw, ImageFont
+from PIL import ImageDraw, ImageFont, ImageOps, ImageFilter, ImageEnhance
 
 from pptx import Presentation
 from pptx.util import Inches, Pt
@@ -464,46 +465,89 @@ def _open_image(uploaded_or_buf) -> Optional[PILImage.Image]:
     try:
         if hasattr(uploaded_or_buf, "seek"):
             uploaded_or_buf.seek(0)
-        img = PILImage.open(uploaded_or_buf).convert("RGBA")
+        img = PILImage.open(uploaded_or_buf)
         return img
     except Exception:
         return None
 
-def _resize_cover(img: PILImage.Image, target_w: int, target_h: int) -> PILImage.Image:
-    w, h = img.size
-    scale = max(target_w / max(1, w), target_h / max(1, h))
-    new_w, new_h = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
-    resized = img.resize((new_w, new_h), resample=PILImage.LANCZOS)
-    left = max(0, (new_w - target_w) // 2)
-    top = max(0, (new_h - target_h) // 2)
-    return resized.crop((left, top, left + target_w, top + target_h))
+def _optional_denoise(img: PILImage.Image) -> PILImage.Image:
+    try:
+        import cv2
+        import numpy as np
 
-def _resize_contain(img: PILImage.Image, target_w: int, target_h: int) -> PILImage.Image:
-    w, h = img.size
-    scale = min(target_w / max(1, w), target_h / max(1, h))
-    new_w, new_h = max(1, int(round(w * scale))), max(1, int(round(h * scale)))
-    resized = img.resize((new_w, new_h), resample=PILImage.LANCZOS)
-    canvas = PILImage.new("RGBA", (target_w, target_h), (255, 255, 255, 0))
-    x = max(0, (target_w - new_w) // 2)
-    y = max(0, (target_h - new_h) // 2)
-    canvas.paste(resized, (x, y), resized)
-    return canvas
+        arr = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
+        denoised = cv2.fastNlMeansDenoisingColored(arr, None, 3, 3, 7, 21)
+        return PILImage.fromarray(cv2.cvtColor(denoised, cv2.COLOR_BGR2RGB))
+    except Exception:
+        try:
+            return img.filter(ImageFilter.MedianFilter(size=3))
+        except Exception:
+            return img
 
-def fit_image_to_box(uploaded_or_buf, target_w=2600, target_h=1600, mode: str = "contain") -> Optional[BytesIO]:
+def _optional_realesrgan(img: PILImage.Image, scale: float) -> PILImage.Image:
+    try:
+        if scale <= 1.05:
+            return img
+        from realesrgan import RealESRGAN
+        import torch
+
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        model = RealESRGAN(device, scale=2)
+        model.load_weights("RealESRGAN_x2.pth", download=True)
+        return model.predict(img)
+    except Exception:
+        return img
+
+def preprocess_image(
+    uploaded_or_buf,
+    target_w_px: Optional[int] = None,
+    target_h_px: Optional[int] = None,
+    max_px: int = 3000,
+    enhance: bool = True,
+) -> Optional[bytes]:
     img = _open_image(uploaded_or_buf)
     if img is None:
         return None
     try:
-        if mode == "cover":
-            fitted = _resize_cover(img, target_w, target_h)
-        else:
-            fitted = _resize_contain(img, target_w, target_h)
+        img = ImageOps.exif_transpose(img)
+        img = img.convert("RGB")
+
+        if enhance:
+            img = _optional_denoise(img)
+            img = img.filter(ImageFilter.UnsharpMask(radius=1.2, percent=130, threshold=3))
+            img = ImageEnhance.Contrast(img).enhance(1.05)
+            img = ImageEnhance.Color(img).enhance(1.05)
+
+        w, h = img.size
+        if target_w_px and target_h_px:
+            scale = max(target_w_px / max(1, w), target_h_px / max(1, h))
+            if scale > 1.0:
+                img = _optional_realesrgan(img, scale)
+                w, h = img.size
+                scale = max(target_w_px / max(1, w), target_h_px / max(1, h))
+                if scale > 1.0:
+                    img = img.resize((int(round(w * scale)), int(round(h * scale))), resample=PILImage.LANCZOS)
+
+        w, h = img.size
+        if max(w, h) > max_px:
+            scale = max_px / max(w, h)
+            img = img.resize((int(round(w * scale)), int(round(h * scale))), resample=PILImage.LANCZOS)
+
         buf = BytesIO()
-        fitted.save(buf, format="PNG")
-        buf.seek(0)
-        return buf
+        img.save(buf, format="JPEG", quality=92, optimize=True)
+        return buf.getvalue()
     except Exception:
         return None
+
+def bytes_to_buffer(data: Optional[bytes]) -> Optional[BytesIO]:
+    if not data:
+        return None
+    buf = BytesIO(data)
+    buf.seek(0)
+    return buf
+
+def image_bytes_to_base64(data: bytes) -> str:
+    return base64.b64encode(data).decode("utf-8")
 
 def build_logo_png() -> Optional[BytesIO]:
     for ext in ("png", "jpg", "jpeg"):
@@ -795,7 +839,7 @@ def _draw_centered_text(draw: ImageDraw.ImageDraw, x: float, y: float, text: str
     draw.text((tx, ty), text, fill=fill, font=font)
 
 def _draw_distance_badge(draw: ImageDraw.ImageDraw, x: float, y: float, text: str, color, font: ImageFont.ImageFont):
-    badge_r = 40
+    badge_r = 26
     draw.ellipse((x - (badge_r + 10), y - (badge_r + 10), x + (badge_r + 10), y + (badge_r + 10)), fill=(255, 255, 255, 235))
     draw.ellipse((x - badge_r, y - badge_r, x + badge_r, y + badge_r), fill=color)
     _draw_centered_text(draw, x, y, text, fill=(255, 255, 255, 255), font=font, shadow=True)
@@ -843,13 +887,22 @@ def overlay_markers_on_static_map(
         out.seek(0)
         return out
 
-    badge_r = 40
-    font = load_font(max(28, int(badge_r * 1.10)))
+    badge_r = 26
+    font = load_font(max(30, int(badge_r * 1.35)))
+    placed = []
+    offsets = [(0, 0), (10, 0), (-10, 0), (0, 10), (0, -10), (8, 8), (-8, 8), (8, -8), (-8, -8)]
+    min_dist = badge_r * 1.8
     for i, p in enumerate((pois or [])[:6], start=1):
         plat, plng = p.get("lat"), p.get("lng")
         if plat is None or plng is None:
             continue
         x, y = world_to_img(plat, plng)
+        for ox, oy in offsets:
+            cand_x, cand_y = x + ox, y + oy
+            if all((cand_x - px) ** 2 + (cand_y - py) ** 2 >= min_dist ** 2 for px, py in placed):
+                x, y = cand_x, cand_y
+                break
+        placed.append((x, y))
         _draw_distance_badge(draw, x, y, str(i), RED, font)
 
     out = BytesIO()
@@ -988,6 +1041,34 @@ def add_picture(slide, img_buf: Optional[BytesIO], x, y, w, h, placeholder_text=
             add_textbox(slide, x, y, w, h, placeholder_text, size=12, color=placeholder_color, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
         return None
     return slide.shapes.add_picture(img_buf, Inches(x), Inches(y), width=Inches(w), height=Inches(h))
+
+def add_image_cover(slide, img_buf: Optional[BytesIO], x, y, w, h, placeholder_text=None, placeholder_color=RGBColor(110, 110, 110)):
+    if not img_buf:
+        if placeholder_text:
+            add_textbox(slide, x, y, w, h, placeholder_text, size=12, color=placeholder_color, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
+        return None
+    try:
+        img_buf.seek(0)
+        with PILImage.open(img_buf) as im:
+            img_w, img_h = im.size
+        img_buf.seek(0)
+        pic = slide.shapes.add_picture(img_buf, Inches(x), Inches(y), width=Inches(w), height=Inches(h))
+        if img_w and img_h:
+            img_ar = img_w / img_h
+            box_ar = w / h
+            if img_ar > box_ar:
+                new_w = img_h * box_ar
+                crop = max(0.0, (img_w - new_w) / img_w / 2)
+                pic.crop_left = crop
+                pic.crop_right = crop
+            elif img_ar < box_ar:
+                new_h = img_w / box_ar
+                crop = max(0.0, (img_h - new_h) / img_h / 2)
+                pic.crop_top = crop
+                pic.crop_bottom = crop
+        return pic
+    except Exception:
+        return add_picture(slide, img_buf, x, y, w, h, placeholder_text=placeholder_text, placeholder_color=placeholder_color)
 
 def add_logo(slide, logo_png: Optional[BytesIO], slide_w=13.333, x_override=None, y_override=None, w_override=None, h_override=None):
     if not logo_png:
@@ -1675,16 +1756,45 @@ def show_filenames(files, title: str):
     names = [getattr(f, "name", "Datei") for f in files]
     st.markdown(f"<div class='small-muted'><b>{title}:</b> " + " · ".join([f"{n}" for n in names]) + "</div>", unsafe_allow_html=True)
 
+def render_cover_preview(title: str, img_bytes: Optional[bytes], height: int = 160):
+    if not img_bytes:
+        st.markdown(f"<div class='small-muted'>{title}: —</div>", unsafe_allow_html=True)
+        return
+    b64 = image_bytes_to_base64(img_bytes)
+    st.markdown(
+        f"""
+        <div style="border:1px solid rgba(0,0,0,0.08); border-radius:12px; overflow:hidden; background:#fff; margin-bottom:8px;">
+            <div style="padding:6px 10px; font-size:12px; color:rgba(0,0,0,0.55); font-weight:700;">{title}</div>
+            <div style="width:100%; height:{height}px; background:#f2f2f2;">
+                <img src="data:image/jpeg;base64,{b64}" style="width:100%; height:100%; object-fit:cover; object-position:center; display:block;" />
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
 ss_init("deckbild", None)
 ss_init("visu_imgs", [])
 ss_init("flurkarte", None)
 ss_init("bauten_imgs", [])
 ss_init("floorplans", [])
 ss_init("bautenstand_text", "Aktueller Bautenstand")
+ss_init("auto_enhance", True)
+ss_init("deckbild_proc", None)
+ss_init("visu_imgs_proc", [])
+ss_init("flurkarte_proc", None)
+ss_init("bauten_imgs_proc", [])
+ss_init("floorplans_proc", [])
 
 if st.session_state.step == 3:
     st.session_state.step3_visited = True
-    card_start("3) Bilder & Medien", "Uploads werden nicht als Vorschau angezeigt – nur Dateinamen.")
+    card_start("3) Bilder & Medien", "Uploads werden automatisch optimiert und in der Vorschau angezeigt.")
+
+    st.session_state.auto_enhance = st.checkbox(
+        "Bilder automatisch verbessern (empfohlen)",
+        value=bool(st.session_state.auto_enhance),
+        key="auto_enhance_toggle",
+    )
 
     st.session_state.bautenstand_text = st.text_input(
         "",
@@ -1732,6 +1842,41 @@ if st.session_state.step == 3:
     st.session_state.flurkarte = flurkarte
     st.session_state.bauten_imgs = bauten_imgs or []
     st.session_state.floorplans = floorplans or []
+
+    enhance = bool(st.session_state.auto_enhance)
+
+    st.session_state.deckbild_proc = preprocess_image(deckbild, 3200, 2100, max_px=3000, enhance=enhance) if deckbild else None
+    st.session_state.flurkarte_proc = preprocess_image(flurkarte, 3600, 2200, max_px=3000, enhance=enhance) if flurkarte else None
+
+    st.session_state.visu_imgs_proc = []
+    for u in (visu_imgs or []):
+        processed = preprocess_image(u, 3200, 1800, max_px=3000, enhance=enhance)
+        if processed:
+            st.session_state.visu_imgs_proc.append(processed)
+
+    st.session_state.bauten_imgs_proc = []
+    for u in (bauten_imgs or []):
+        processed = preprocess_image(u, 2400, 1500, max_px=3000, enhance=enhance)
+        if processed:
+            st.session_state.bauten_imgs_proc.append(processed)
+
+    st.session_state.floorplans_proc = []
+    for u in (floorplans or []):
+        processed = preprocess_image(u, 3600, 2200, max_px=3000, enhance=enhance)
+        if processed:
+            st.session_state.floorplans_proc.append(processed)
+
+    card_start("Vorschau (Cover)", "Bilder werden im Format „Cover“ dargestellt (ohne Verzerrung).")
+    prev_cols = st.columns(2, gap="large")
+    with prev_cols[0]:
+        render_cover_preview("Deckblatt", st.session_state.deckbild_proc, height=200)
+        render_cover_preview("Flurkarte", st.session_state.flurkarte_proc, height=200)
+    with prev_cols[1]:
+        first_visu = st.session_state.visu_imgs_proc[0] if st.session_state.visu_imgs_proc else None
+        first_bauten = st.session_state.bauten_imgs_proc[0] if st.session_state.bauten_imgs_proc else None
+        render_cover_preview("Visualisierung", first_visu, height=200)
+        render_cover_preview("Bautenstand", first_bauten, height=200)
+    card_end()
 
 # ============================================================
 # PPTX BUILD — HELPERS
@@ -1869,9 +2014,32 @@ def build_pptx() -> Tuple[BytesIO, str]:
     bauten_imgs = st.session_state.get("bauten_imgs", [])
     floorplans = st.session_state.get("floorplans", [])
 
-    deck_buf = fit_image_to_box(deckbild, 3200, 2100, mode="contain") if deckbild else None
-    visu_list_uploads = uniq_by_content([u for u in (visu_imgs or []) if u])
-    all_visus = visu_list_uploads[:]
+    enhance = bool(st.session_state.get("auto_enhance", True))
+
+    deck_bytes = st.session_state.get("deckbild_proc") or preprocess_image(deckbild, 3200, 2100, max_px=3000, enhance=enhance)
+    flur_bytes = st.session_state.get("flurkarte_proc") or preprocess_image(flurkarte, 3600, 2200, max_px=3000, enhance=enhance)
+    visu_bytes_list = st.session_state.get("visu_imgs_proc") or []
+    if not visu_bytes_list:
+        for u in (visu_imgs or []):
+            processed = preprocess_image(u, 3200, 1800, max_px=3000, enhance=enhance)
+            if processed:
+                visu_bytes_list.append(processed)
+    bauten_bytes_list = st.session_state.get("bauten_imgs_proc") or []
+    if not bauten_bytes_list:
+        for u in (bauten_imgs or []):
+            processed = preprocess_image(u, 2400, 1500, max_px=3000, enhance=enhance)
+            if processed:
+                bauten_bytes_list.append(processed)
+    floorplan_bytes_list = st.session_state.get("floorplans_proc") or []
+    if not floorplan_bytes_list:
+        for u in (floorplans or []):
+            processed = preprocess_image(u, 3600, 2200, max_px=3000, enhance=enhance)
+            if processed:
+                floorplan_bytes_list.append(processed)
+
+    deck_buf = bytes_to_buffer(deck_bytes)
+    flur_buf = bytes_to_buffer(flur_bytes)
+    all_visus = visu_bytes_list[:]
 
     managing_director = "Geschäftsführer: Dipl.-Ing. Oral Coskun"
 
@@ -1888,8 +2056,8 @@ def build_pptx() -> Tuple[BytesIO, str]:
     header2(s1, st.session_state.projektart, f"{st.session_state.city}")
 
     rect(s1, CONTENT_X, 1.25, CONTENT_W, 6.00, fill=SOFT, line=LINEC, lw=1)
-    add_picture(s1, deck_buf, CONTENT_X + 0.10, 1.35, CONTENT_W - 0.20, 5.80,
-                placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+    add_image_cover(s1, deck_buf, CONTENT_X + 0.10, 1.35, CONTENT_W - 0.20, 5.80,
+                    placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
     info_w, info_h = 5.20, 1.18
     info_x, info_y = CONTENT_X + 0.25, 5.90
@@ -1995,13 +2163,13 @@ def build_pptx() -> Tuple[BytesIO, str]:
     each_h = (inner_rh - img_gap) / 2
 
     rect(s2, inner_rx, inner_ry, inner_rw, each_h, fill=TILE, line=LINEC, lw=1)
-    add_picture(s2, deck_buf, inner_rx + 0.06, inner_ry + 0.06, inner_rw - 0.12, each_h - 0.12,
-                placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+    add_image_cover(s2, deck_buf, inner_rx + 0.06, inner_ry + 0.06, inner_rw - 0.12, each_h - 0.12,
+                    placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
-    v2 = fit_image_to_box(all_visus[0], 3200, 1800, mode="contain") if len(all_visus) >= 1 else None
+    v2 = bytes_to_buffer(all_visus[0]) if len(all_visus) >= 1 else None
     rect(s2, inner_rx, inner_ry + each_h + img_gap, inner_rw, each_h, fill=TILE, line=LINEC, lw=1)
-    add_picture(s2, v2, inner_rx + 0.06, inner_ry + each_h + img_gap + 0.06, inner_rw - 0.12, each_h - 0.12,
-                placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+    add_image_cover(s2, v2, inner_rx + 0.06, inner_ry + each_h + img_gap + 0.06, inner_rw - 0.12, each_h - 0.12,
+                    placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
     # Slide 3/4 — Makro / Mikro
     lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
@@ -2032,7 +2200,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
         rect(slide, right_x, 1.35, right_w, 5.90, fill=SOFT, line=LINEC, lw=1)
         mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, show_distances=bool(show_distances))
-        add_picture(slide, mp, right_x + 0.10, 1.45, right_w - 0.20, 5.70)
+        add_image_cover(slide, mp, right_x + 0.10, 1.45, right_w - 0.20, 5.70)
 
     s3 = prs.slides.add_slide(prs.slide_layouts[6])
     macro_prompt = (
@@ -2067,16 +2235,15 @@ def build_pptx() -> Tuple[BytesIO, str]:
     )
 
     # Flurkarte
-    if flurkarte:
+    if flur_buf:
         s5 = prs.slides.add_slide(prs.slide_layouts[6])
         header2(s5, "Aktuelle Flurkarte", f"{st.session_state.city} · {st.session_state.street_full}")
         rect(s5, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
-        pic = fit_image_to_box(flurkarte, 3600, 2200, mode="contain")
         rect(s5, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
-        add_picture(s5, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
+        add_image_cover(s5, flur_buf, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
 
     # Galleries
-    def gallery_construction(title_txt: str, uploads: List):
+    def gallery_construction(title_txt: str, uploads: List[bytes]):
         if not uploads:
             return
         imgs = [u for u in uploads if u]
@@ -2115,10 +2282,10 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 x = x0 + c * (cell_w + gapg) + shift
                 y = y0 + r * (cell_h + gapg)
                 rect(s, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
-                pic = fit_image_to_box(batch[i], int(cell_w * 1000), int(cell_h * 1000), mode="contain")
-                add_picture(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
+                pic = bytes_to_buffer(batch[i])
+                add_image_cover(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
-    def gallery_visuals_hero(title_txt: str, deck: Optional[BytesIO], uploads: List):
+    def gallery_visuals_hero(title_txt: str, deck: Optional[bytes], uploads: List[bytes]):
         vis = []
         if deck:
             vis.append(deck)
@@ -2160,28 +2327,28 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 y = y0b + r * (cell_h + gapb)
                 rect(sN, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
                 inner_pad = 0.04 if (first_batch and i == 0) else 0.06
-                img = fit_image_to_box(batch[i], int(cell_w * 1000), int(cell_h * 1000), mode="contain")
-                add_picture(sN, img, x + inner_pad, y + inner_pad, cell_w - (inner_pad * 2), cell_h - (inner_pad * 2))
+                img = bytes_to_buffer(batch[i])
+                add_image_cover(sN, img, x + inner_pad, y + inner_pad, cell_w - (inner_pad * 2), cell_h - (inner_pad * 2))
             first_batch = False
 
-    if bauten_imgs:
+    if bauten_bytes_list:
         construction_title = (st.session_state.get("bautenstand_text") or "").strip()
         if not construction_title:
             construction_title = "Aktueller Bautenstand"
-        gallery_construction(construction_title, bauten_imgs)
+        gallery_construction(construction_title, bauten_bytes_list)
 
-    if deck_buf or all_visus:
-        gallery_visuals_hero("Visualisierungen", deck_buf, all_visus)
+    if deck_bytes or all_visus:
+        gallery_visuals_hero("Visualisierungen", deck_bytes, all_visus)
 
     # Grundrisse
-    if floorplans:
-        for fp in floorplans:
+    if floorplan_bytes_list:
+        for fp in floorplan_bytes_list:
             s = prs.slides.add_slide(prs.slide_layouts[6])
             header2(s, "Grundriss", f"{st.session_state.city} · {st.session_state.street_full}")
             rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
             rect(s, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
-            pic = fit_image_to_box(fp, 3600, 2200, mode="contain")
-            add_picture(s, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
+            pic = bytes_to_buffer(fp)
+            add_image_cover(s, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
 
     # Letzte Folie
     org_left_text_de = (
@@ -2229,10 +2396,10 @@ def build_pptx() -> Tuple[BytesIO, str]:
     )
 
     if org_diagram_buf:
-        dimg = fit_image_to_box(org_diagram_buf, 3000, 1800, mode="contain")
+        dimg = bytes_to_buffer(preprocess_image(org_diagram_buf, 3000, 1800, max_px=3000, enhance=enhance))
         inner_pad = 0.10
         rect(s_last, right_x + inner_pad, top_y + inner_pad, col_w - 2 * inner_pad, top_h - 2 * inner_pad, fill=TILE, line=LINEC, lw=1)
-        add_picture(s_last, dimg, right_x + inner_pad + 0.05, top_y + inner_pad + 0.05, col_w - 2 * inner_pad - 0.10, top_h - 2 * inner_pad - 0.10)
+        add_image_cover(s_last, dimg, right_x + inner_pad + 0.05, top_y + inner_pad + 0.05, col_w - 2 * inner_pad - 0.10, top_h - 2 * inner_pad - 0.10)
     else:
         add_textbox(s_last, right_x + pad_in, top_y + (top_h / 2) - 0.25, col_w - 2 * pad_in, 0.5,
                     "Organigramm fehlt in /assets/organigramm.*", size=12.0, color=GREY, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
@@ -2252,9 +2419,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
         img_buf = ref_imgs_bufs[i] if i < len(ref_imgs_bufs) else None
         if img_buf:
-            pic = fit_image_to_box(img_buf, 2400, 1500, mode="contain")
+            pic = bytes_to_buffer(preprocess_image(img_buf, 2400, 1500, max_px=3000, enhance=enhance))
             pad_img = 0.12
-            add_picture(s_last, pic, x + pad_img, y + pad_img, card_w - 2 * pad_img, card_h - 2 * pad_img)
+            add_image_cover(s_last, pic, x + pad_img, y + pad_img, card_w - 2 * pad_img, card_h - 2 * pad_img)
         else:
             add_textbox(s_last, x + 0.12, y + (card_h / 2) - 0.2, card_w - 0.24, 0.4,
                         "Kein Bild vorhanden.", size=10.5, color=GREY, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
