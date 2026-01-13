@@ -38,16 +38,16 @@ def cosimo_login():
         section[data-testid="stSidebar"] {display:none !important;}
         div[data-testid="collapsedControl"] {display:none !important;}
 
-        .stApp{ background: #5d5d5d; }
+        .stApp{ background: #EFF1F4; }
 
         .login-card{
             max-width:460px;
-            margin:92px auto;
-            padding:36px 34px 32px 34px;
-            border-radius:22px;
-            background: #F8F8FA;
-            box-shadow: 0 26px 90px rgba(0,0,0,.25);
-            border: 1px solid rgba(255,255,255,.25);
+            margin:100px auto;
+            padding:34px 32px 30px 32px;
+            border-radius:20px;
+            background: #FFFFFF;
+            box-shadow: 0 26px 80px rgba(0,0,0,.10);
+            border: 1px solid rgba(0,0,0,.08);
             text-align:center;
         }
 
@@ -55,40 +55,40 @@ def cosimo_login():
             display:flex;
             align-items:center;
             justify-content:center;
-            gap:10px;
-            margin-bottom:4px;
+            gap:12px;
+            margin-bottom:6px;
         }
         .login-logo{
-            width:44px;
-            height:44px;
+            width:46px;
+            height:46px;
             border-radius:14px;
             background:#E00518;
-            box-shadow:0 12px 34px rgba(224,5,24,.30);
+            box-shadow:0 16px 40px rgba(224,5,24,.22);
             display:flex;
             align-items:center;
             justify-content:center;
             color:#fff;
             font-weight:900;
-            font-size:17px;
+            font-size:18px;
             letter-spacing:-0.02em;
         }
         .login-title{
             color:#111;
-            font-size:24px;
-            font-weight:900;
+            font-size:25px;
+            font-weight:800;
             letter-spacing:-0.02em;
             margin:0;
         }
         .login-sub{
-            color:rgba(0,0,0,.62);
+            color:rgba(0,0,0,.55);
             font-size:13px;
             margin:8px 0 18px 0;
         }
 
         .login-micro{
-            color:rgba(0,0,0,.55);
+            color:rgba(0,0,0,.48);
             font-size:12px;
-            margin:0 0 18px 0;
+            margin:0 0 16px 0;
         }
 
         .stTextInput label {color:#111 !important; font-weight:800 !important;}
@@ -147,7 +147,7 @@ def cosimo_login():
     user = st.text_input("ID")
     pwd = st.text_input("Passwort", type="password")
 
-    if st.button("Anmelden", use_container_width=True):
+    if st.button("LOGIN", use_container_width=True):
         if user == LOGIN_USER and pwd == LOGIN_PASS:
             st.session_state.cosimo_logged_in = True
             st.session_state.cosimo_failed = 0
@@ -173,7 +173,6 @@ if not st.session_state.cosimo_logged_in:
 # ============================================================
 import re
 import math
-import base64
 import requests
 from io import BytesIO
 from typing import List, Dict, Tuple, Optional
@@ -181,7 +180,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from PIL import Image as PILImage
-from PIL import ImageDraw, ImageFont, ImageOps, ImageFilter, ImageEnhance
+from PIL import ImageDraw, ImageFont
 
 from pptx import Presentation
 from pptx.util import Inches, Pt
@@ -192,51 +191,6 @@ from pptx.oxml.xmlchemy import OxmlElement
 from pptx.oxml.ns import qn
 
 from openai import OpenAI
-
-# ============================================================
-# Session State Init
-# ============================================================
-def init_state():
-    defaults = {
-        "step": 1,
-        "step2_visited": False,
-        "step3_visited": False,
-        "expose_type": "Intern",
-        "street_full": "Babelsberger Straße 30/32",
-        "city": "Potsdam",
-        "district": "Stadtmitte",
-        "projektart": "Neubau – Mixed Use",
-        "macro_zoom": 9,
-        "micro_zoom": 17,
-        "macro_show_markers": True,
-        "micro_show_markers": True,
-        "site_area_m2": 0.0,
-        "free_footnote": "",
-        "table_selected_cols": ["WE", "GE", "Zi"],
-        "table_rows": [
-            {"WE": 1200.0, "GE": 800.0, "Zi": 45.0},
-            {"WE": 900.0, "GE": 600.0, "Zi": 32.0},
-            {"WE": 1100.0, "GE": 700.0, "Zi": 38.0},
-        ],
-        "table_editor": None,
-        "auto_enhance": True,
-        "bautenstand_text": "Aktueller Bautenstand",
-        "deck_files": None,
-        "visu_files": [],
-        "flur_file": None,
-        "bauten_files": [],
-        "floorplans_files": [],
-        "deckbild_proc": None,
-        "visu_imgs_proc": [],
-        "flurkarte_proc": None,
-        "bauten_imgs_proc": [],
-        "floorplans_proc": [],
-        "aerial_preview_images": [],
-    }
-    for key, value in defaults.items():
-        st.session_state.setdefault(key, value)
-
-init_state()
 
 # ============================================================
 # ✅ LOCALHOST UI — CLEAN (nur Deutsch)
@@ -405,8 +359,6 @@ if not GMAPS_KEY:
     st.error("GOOGLE_MAPS_API_KEY ist nicht gesetzt. (Settings → Secrets oder ENV)")
     st.stop()
 
-MAPBOX_KEY = get_secret("MAPBOX_ACCESS_TOKEN")
-
 client = OpenAI(api_key=OPENAI_KEY)
 
 # ============================================================
@@ -438,7 +390,6 @@ PALETTE = {
 # ASSETS
 # ============================================================
 ASSETS_DIR = os.path.join(os.path.dirname(__file__), "assets") if "__file__" in globals() else "assets"
-BACKGROUND_IMAGE_PATH = os.path.join(ASSETS_DIR, "background.png")
 
 # ============================================================
 # Helpers: formatting
@@ -463,9 +414,6 @@ def dist_fmt(meters: Optional[float]) -> str:
         return f"{int(round(meters))}{NBSP}m"
     km = meters / 1000.0
     return f"{km:.1f}".replace(".", ",") + f"{NBSP}km"
-
-def _sorted_pois_by_distance(pois: Optional[List[Dict]]) -> List[Dict]:
-    return sorted((pois or []), key=lambda x: (x.get("distance_m") is None, x.get("distance_m") if x.get("distance_m") is not None else 10**12))
 
 def sanitize_filename(s: str) -> str:
     s = (s or "").strip()
@@ -509,95 +457,36 @@ def to_png_bytes_from_path(path: str, remove_white=False) -> Optional[BytesIO]:
     except Exception:
         return None
 
-def _open_image(uploaded_or_buf) -> Optional[PILImage.Image]:
+def crop_to_aspect(img: PILImage.Image, target_w: int, target_h: int) -> PILImage.Image:
+    target_ratio = target_w / target_h
+    w, h = img.size
+    current_ratio = w / h
+    if current_ratio > target_ratio:
+        new_w = int(h * target_ratio)
+        left = (w - new_w) // 2
+        img = img.crop((left, 0, left + new_w, h))
+    else:
+        new_h = int(w / target_ratio)
+        top = (h - new_h) // 2
+        img = img.crop((0, top, w, top + new_h))
+    return img.resize((target_w, target_h), resample=PILImage.LANCZOS)
+
+def image_fill_box_no_round(uploaded_or_buf, target_w=2600, target_h=1600) -> Optional[BytesIO]:
     if not uploaded_or_buf:
         return None
     try:
         if hasattr(uploaded_or_buf, "seek"):
             uploaded_or_buf.seek(0)
-        img = PILImage.open(uploaded_or_buf)
-        return img
-    except Exception:
-        return None
-
-def _optional_denoise(img: PILImage.Image) -> PILImage.Image:
-    try:
-        import cv2
-        import numpy as np
-
-        arr = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
-        denoised = cv2.fastNlMeansDenoisingColored(arr, None, 3, 3, 7, 21)
-        return PILImage.fromarray(cv2.cvtColor(denoised, cv2.COLOR_BGR2RGB))
-    except Exception:
-        try:
-            return img.filter(ImageFilter.MedianFilter(size=3))
-        except Exception:
-            return img
-
-def _optional_realesrgan(img: PILImage.Image, scale: float) -> PILImage.Image:
-    try:
-        if scale <= 1.05:
-            return img
-        from realesrgan import RealESRGAN
-        import torch
-
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        model = RealESRGAN(device, scale=2)
-        model.load_weights("RealESRGAN_x2.pth", download=True)
-        return model.predict(img)
-    except Exception:
-        return img
-
-def preprocess_image(
-    uploaded_or_buf,
-    target_w_px: Optional[int] = None,
-    target_h_px: Optional[int] = None,
-    max_px: int = 3000,
-    enhance: bool = True,
-) -> Optional[bytes]:
-    img = _open_image(uploaded_or_buf)
-    if img is None:
-        return None
-    try:
-        img = ImageOps.exif_transpose(img)
-        img = img.convert("RGB")
-
-        if enhance:
-            img = _optional_denoise(img)
-            img = img.filter(ImageFilter.UnsharpMask(radius=1.2, percent=130, threshold=3))
-            img = ImageEnhance.Contrast(img).enhance(1.05)
-            img = ImageEnhance.Color(img).enhance(1.05)
-
-        w, h = img.size
-        if target_w_px and target_h_px:
-            scale = max(target_w_px / max(1, w), target_h_px / max(1, h))
-            if scale > 1.0:
-                img = _optional_realesrgan(img, scale)
-                w, h = img.size
-                scale = max(target_w_px / max(1, w), target_h_px / max(1, h))
-                if scale > 1.0:
-                    img = img.resize((int(round(w * scale)), int(round(h * scale))), resample=PILImage.LANCZOS)
-
-        w, h = img.size
-        if max(w, h) > max_px:
-            scale = max_px / max(w, h)
-            img = img.resize((int(round(w * scale)), int(round(h * scale))), resample=PILImage.LANCZOS)
-
+            img = PILImage.open(uploaded_or_buf).convert("RGBA")
+        else:
+            img = PILImage.open(uploaded_or_buf).convert("RGBA")
+        img = crop_to_aspect(img, target_w, target_h)
         buf = BytesIO()
-        img.save(buf, format="JPEG", quality=92, optimize=True)
-        return buf.getvalue()
+        img.save(buf, format="PNG")
+        buf.seek(0)
+        return buf
     except Exception:
         return None
-
-def bytes_to_buffer(data: Optional[bytes]) -> Optional[BytesIO]:
-    if not data:
-        return None
-    buf = BytesIO(data)
-    buf.seek(0)
-    return buf
-
-def image_bytes_to_base64(data: bytes) -> str:
-    return base64.b64encode(data).decode("utf-8")
 
 def build_logo_png() -> Optional[BytesIO]:
     for ext in ("png", "jpg", "jpeg"):
@@ -647,144 +536,133 @@ def ai_text(prompt: str) -> str:
 
 def sanitize_ai(text: str, max_chars: int = 1600) -> str:
     t0 = text or ""
-    t0 = re.sub(r"\s+\n", "\n", t0)
-    t0 = re.sub(r"\n{3,}", "\n\n", t0)
-    t0 = t0.strip()
-    if len(t0) > max_chars:
-        t0 = t0[:max_chars].rsplit(" ", 1)[0].rstrip() + "…"
+    t0 = re.sub(r"[#_>]+", "", t0)
+    t0 = re.sub(r"^\s[-•]\s*", "", t0, flags=re.M)
+    t0 = re.sub(r"\n{3,}", "\n\n", t0).strip()
+    if max_chars and len(t0) > max_chars:
+        t0 = t0[:max_chars].rstrip()
     return t0
 
 # ============================================================
-# GEO + MAPS
+# CALCULATIONS
 # ============================================================
-def full_address_for_maps(street: str, city: str) -> str:
-    street = (street or "").strip()
+def safe_div(a: float, b: float) -> float:
+    return 0.0 if not b else float(a) / float(b)
+
+# ============================================================
+# ADDRESS HELPERS  (Hausnummer ist in "street_full" enthalten)
+# ============================================================
+def full_address_for_maps(street_full: str, city: str) -> str:
+    street_full = (street_full or "").strip()
     city = (city or "").strip()
-    if street and city:
-        return f"{street}, {city}"
-    return street or city or ""
+    return f"{street_full}, {city}".strip().strip(",")
 
-def geocode(addr: str) -> Tuple[float, float, str]:
+# ============================================================
+# GOOGLE MAPS HELPERS (Deutsch)
+# ============================================================
+def gmaps_get(url, params, timeout=25):
+    r = requests.get(url, params=params, timeout=timeout)
+    if r.status_code != 200:
+        raise RuntimeError(f"Google API HTTP {r.status_code}")
+    return r.json()
+
+def geocode(address: str) -> Tuple[float, float, str]:
     url = "https://maps.googleapis.com/maps/api/geocode/json"
-    params = {"address": addr, "key": GMAPS_KEY, "language": "de"}
-    r = requests.get(url, params=params, timeout=15)
-    data = r.json()
-    if data.get("status") != "OK" or not data.get("results"):
-        raise RuntimeError(f"Geocoding Fehler: {data.get('status')}")
-    loc = data["results"][0]["geometry"]["location"]
-    return float(loc["lat"]), float(loc["lng"]), data["results"][0]["formatted_address"]
+    data = gmaps_get(url, {"address": address, "key": GMAPS_KEY, "language": "de"})
+    if data.get("status") != "OK":
+        raise RuntimeError(f"Geocoding fehlgeschlagen: {data.get('status')}")
+    res = data["results"][0]
+    loc = res["geometry"]["location"]
+    return float(loc["lat"]), float(loc["lng"]), res.get("formatted_address", address)
 
-def places_nearby(lat: float, lng: float, ptype: str, radius_m=3500, limit=6) -> List[Dict]:
+def places_nearby(lat: float, lng: float, place_type: str, radius: int, max_results: int):
     url = "https://maps.googleapis.com/maps/api/place/nearbysearch/json"
-    params = {
-        "location": f"{lat},{lng}",
-        "radius": str(int(radius_m)),
-        "type": ptype,
-        "key": GMAPS_KEY,
-        "language": "de",
-    }
-    r = requests.get(url, params=params, timeout=20)
-    data = r.json()
+    data = gmaps_get(
+        url,
+        {
+            "location": f"{lat},{lng}",
+            "radius": radius,
+            "type": place_type,
+            "language": "de",
+            "key": GMAPS_KEY,
+        },
+    )
     if data.get("status") not in ("OK", "ZERO_RESULTS"):
         return []
-    results = data.get("results", [])[:limit]
     out = []
-    for p in results:
-        loc = p.get("geometry", {}).get("location", {})
-        out.append(
-            {
-                "name": p.get("name"),
-                "lat": loc.get("lat"),
-                "lng": loc.get("lng"),
-                "types": p.get("types", []),
-            }
-        )
+    for rr in data.get("results", [])[:max_results]:
+        loc = rr.get("geometry", {}).get("location", {})
+        out.append({"name": rr.get("name"), "lat": loc.get("lat"), "lng": loc.get("lng"), "types": rr.get("types", [])})
     return out
 
-def distance_matrix(origin_lat: float, origin_lng: float, dests: List[Tuple[float, float]], mode="driving") -> List[Dict]:
+def distance_matrix(origin_lat: float, origin_lng: float, dests: List[Tuple[float, float]], mode="driving"):
     if not dests:
         return []
     url = "https://maps.googleapis.com/maps/api/distancematrix/json"
-    origins = f"{origin_lat},{origin_lng}"
-    destinations = "|".join([f"{lat},{lng}" for lat, lng in dests])
-    params = {
-        "origins": origins,
-        "destinations": destinations,
-        "key": GMAPS_KEY,
-        "mode": mode,
-        "language": "de",
-    }
-    r = requests.get(url, params=params, timeout=20)
-    data = r.json()
-    rows = data.get("rows", [])
-    if not rows:
+    destinations = "|".join([f"{d[0]},{d[1]}" for d in dests])
+    data = gmaps_get(
+        url,
+        {
+            "origins": f"{origin_lat},{origin_lng}",
+            "destinations": destinations,
+            "mode": mode,
+            "units": "metric",
+            "language": "de",
+            "key": GMAPS_KEY,
+        },
+    )
+    if data.get("status") != "OK":
         return [{"distance_m": None} for _ in dests]
-    elements = rows[0].get("elements", [])
+    elements = data["rows"][0]["elements"]
     out = []
-    for i in range(len(dests)):
-        d = elements[i] if i < len(elements) else {}
-        dist = d.get("distance", {}).get("value")
-        out.append({"distance_m": float(dist) if dist is not None else None})
+    for el in elements:
+        if el.get("status") != "OK":
+            out.append({"distance_m": None})
+        else:
+            out.append({"distance_m": float(el["distance"]["value"])})
     return out
 
-def normalize_place_name(name: Optional[str]) -> str:
-    if not name:
-        return ""
-    s = name.strip()
-    s = re.sub(r"\s+", " ", s)
-    return s
+def normalize_place_name(name: str) -> str:
+    n = (name or "").strip()
+    n = re.sub(r"\bCentral Station\b", "Hauptbahnhof", n, flags=re.I)
+    n = re.sub(r"\bMain Station\b", "Hauptbahnhof", n, flags=re.I)
+    return n
 
 def label_from_types(types: List[str], fallback: str) -> str:
-    t = set(types or [])
-    if "train_station" in t:
-        return "Bahnhof"
-    if "subway_station" in t:
-        return "U-Bahn"
-    if "bus_station" in t or "transit_station" in t:
-        return "ÖPNV"
-    if "supermarket" in t or "grocery_or_supermarket" in t:
-        return "Supermarkt"
-    if "lodging" in t:
+    tset = set(types or [])
+    if "lodging" in tset:
         return "Hotel"
-    if "hospital" in t:
-        return "Klinik"
-    if "school" in t or "university" in t:
-        return "Bildung"
-    if "restaurant" in t or "cafe" in t:
-        return "Gastronomie"
-    if "shopping_mall" in t:
-        return "Einkauf"
-    return fallback or "POI"
+    if "train_station" in tset or "transit_station" in tset:
+        return "Bahnhof"
+    if "airport" in tset:
+        return "Flughafen"
+    if "supermarket" in tset or "grocery_or_supermarket" in tset:
+        return "Supermarkt"
+    if "convention_center" in tset:
+        return "Messe"
+    return fallback
 
 def pick_pois_for_macro(lat: float, lng: float) -> List[Dict]:
-    sch = places_nearby(lat, lng, "school", 6000, 4)
-    hos = places_nearby(lat, lng, "hospital", 9000, 3)
-    sho = places_nearby(lat, lng, "shopping_mall", 8000, 4)
-    res = places_nearby(lat, lng, "restaurant", 5000, 3)
-    u = places_nearby(lat, lng, "university", 8000, 2)
-    cands = sch + hos + sho + res + u
-    uniq = []
-    seen = set()
-    for c in cands:
-        name = (c["name"] or "").strip().lower()
+    candidates = []
+    candidates += [{"fallback_label": "Bahnhof", "p": p} for p in places_nearby(lat, lng, "train_station", 30000, 3)]
+    candidates += [{"fallback_label": "Flughafen", "p": p} for p in places_nearby(lat, lng, "airport", 90000, 3)]
+    candidates += [{"fallback_label": "Messe", "p": p} for p in places_nearby(lat, lng, "convention_center", 90000, 3)]
+    uniq, seen = [], set()
+    for c in candidates:
+        name = (c["p"].get("name") or "").strip().lower()
         if not name or name in seen:
             continue
         seen.add(name)
         uniq.append(c)
-
-    dests = [(c["lat"], c["lng"]) for c in uniq if c.get("lat") and c.get("lng")]
+    dests = [(c["p"]["lat"], c["p"]["lng"]) for c in uniq if c["p"].get("lat") and c["p"].get("lng")]
     dists = distance_matrix(lat, lng, dests, mode="driving")
     enriched = []
     for i, c in enumerate(uniq):
-        label = label_from_types(c.get("types", []), "POI")
+        p = c["p"]
+        label = label_from_types(p.get("types", []), c["fallback_label"])
         enriched.append(
-            {
-                "label": label,
-                "name": normalize_place_name(c.get("name")),
-                "lat": c.get("lat"),
-                "lng": c.get("lng"),
-                "distance_m": dists[i]["distance_m"] if i < len(dists) else None,
-            }
+            {"label": label, "name": normalize_place_name(p.get("name")), "lat": p.get("lat"), "lng": p.get("lng"),
+             "distance_m": dists[i]["distance_m"] if i < len(dists) else None}
         )
     enriched.sort(key=lambda x: (x["distance_m"] is None, x["distance_m"] if x["distance_m"] is not None else 10**12))
     return enriched[:6]
@@ -800,15 +678,8 @@ def pick_pois_for_micro(lat: float, lng: float) -> List[Dict]:
         out = []
         for i, p in enumerate(pl):
             real_label = label_from_types(p.get("types", []), label)
-            out.append(
-                {
-                    "name": normalize_place_name(p.get("name")),
-                    "lat": p.get("lat"),
-                    "lng": p.get("lng"),
-                    "distance_m": d[i]["distance_m"] if i < len(d) else None,
-                    "label": real_label,
-                }
-            )
+            out.append({"name": normalize_place_name(p["name"]), "lat": p.get("lat"), "lng": p.get("lng"),
+                        "distance_m": d[i]["distance_m"] if i < len(d) else None, "label": real_label})
         out.sort(key=lambda x: (x["distance_m"] is None, x["distance_m"] if x["distance_m"] is not None else 10**12))
         return out
 
@@ -839,15 +710,6 @@ def gmaps_static_image(center: str, zoom: int, size="640x360", scale=2, maptype=
         raise RuntimeError("Google Maps: 400 (Parameter/Size/Zoom)")
     if r.status_code != 200 or not r.content:
         raise RuntimeError(f"Static Maps Fehler (HTTP {r.status_code}).")
-    return BytesIO(r.content)
-
-def mapbox_static_image(center_lat: float, center_lng: float, zoom: int) -> BytesIO:
-    zoom = int(max(0, min(22, int(zoom))))
-    url = f"https://api.mapbox.com/styles/v1/mapbox/satellite-streets-v12/static/{center_lng},{center_lat},{zoom}/1280x720"
-    params = {"access_token": MAPBOX_KEY}
-    r = requests.get(url, params=params, timeout=25)
-    if r.status_code != 200 or not r.content:
-        raise RuntimeError(f"Mapbox Static Maps Fehler (HTTP {r.status_code}).")
     return BytesIO(r.content)
 
 def _make_map_placeholder_png(text: str, w: int = 1280, h: int = 720) -> BytesIO:
@@ -899,37 +761,6 @@ def _latlng_to_pixel(lat: float, lng: float, zoom: int) -> Tuple[float, float]:
     y = (0.5 - math.log((1 + siny) / (1 - siny)) / (4 * math.pi)) * scale
     return x, y
 
-def _draw_centered_text(
-    draw: ImageDraw.ImageDraw,
-    x: float,
-    y: float,
-    text: str,
-    font: ImageFont.ImageFont,
-    fill,
-    shadow=False,
-    stroke=0,
-    stroke_fill=(0, 0, 0, 200),
-):
-    bbox = draw.textbbox((0, 0), text, font=font)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    tx = x - (tw / 2) - bbox[0]
-    ty = y - (th / 2) - bbox[1]
-    if shadow:
-        draw.text((tx + 2, ty + 2), text, fill=(0, 0, 0, 120), font=font)
-    if stroke and stroke > 0:
-        for ox in (-stroke, 0, stroke):
-            for oy in (-stroke, 0, stroke):
-                if ox == 0 and oy == 0:
-                    continue
-                draw.text((tx + ox, ty + oy), text, fill=stroke_fill, font=font)
-    draw.text((tx, ty), text, fill=fill, font=font)
-
-def _draw_distance_badge(draw: ImageDraw.ImageDraw, x: float, y: float, text: str, color, font: ImageFont.ImageFont):
-    badge_r = 19
-    draw.ellipse((x - (badge_r + 8), y - (badge_r + 8), x + (badge_r + 8), y + (badge_r + 8)), fill=(255, 255, 255, 235))
-    draw.ellipse((x - badge_r, y - badge_r, x + badge_r, y + badge_r), fill=color)
-    _draw_centered_text(draw, x, y, text, fill=(255, 255, 255, 255), font=font, shadow=True, stroke=1)
-
 def overlay_markers_on_static_map(
     base_img_bytes: BytesIO,
     center_lat: float,
@@ -951,11 +782,10 @@ def overlay_markers_on_static_map(
         return (xw - tlx, yw - tly)
 
     draw = ImageDraw.Draw(img)
-    def load_font(size: int):
-        try:
-            return ImageFont.truetype("Arial.ttf", size)
-        except Exception:
-            return ImageFont.load_default()
+    try:
+        font = ImageFont.truetype("Arial.ttf", 44)
+    except Exception:
+        font = ImageFont.load_default()
 
     RED = project_color
 
@@ -973,24 +803,27 @@ def overlay_markers_on_static_map(
         out.seek(0)
         return out
 
-    badge_r = 19
-    font = load_font(max(30, int(badge_r * 1.90)))
-    placed = []
-    offsets = [(0, 0), (10, 0), (-10, 0), (0, 10), (0, -10), (8, 8), (-8, 8), (8, -8), (-8, -8)]
-    min_dist = badge_r * 2.0
-    sorted_pois = _sorted_pois_by_distance(pois)
-    for i, p in enumerate(sorted_pois[:6], start=1):
+    def draw_centered_text(x, y, text, fill, shadow=False):
+        try:
+            if shadow:
+                draw.text((x + 2, y + 2), text, fill=(0, 0, 0, 110), font=font, anchor="mm")
+            draw.text((x, y), text, fill=fill, font=font, anchor="mm")
+        except TypeError:
+            bbox = draw.textbbox((0, 0), text, font=font)
+            tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+            if shadow:
+                draw.text((x - tw / 2 + 2, y - th / 2 + 2), text, fill=(0, 0, 0, 110), font=font)
+            draw.text((x - tw / 2, y - th / 2), text, fill=fill, font=font)
+
+    badge_r = 30
+    for i, p in enumerate((pois or [])[:6], start=1):
         plat, plng = p.get("lat"), p.get("lng")
         if plat is None or plng is None:
             continue
         x, y = world_to_img(plat, plng)
-        for ox, oy in offsets:
-            cand_x, cand_y = x + ox, y + oy
-            if all((cand_x - px) ** 2 + (cand_y - py) ** 2 >= min_dist ** 2 for px, py in placed):
-                x, y = cand_x, cand_y
-                break
-        placed.append((x, y))
-        _draw_distance_badge(draw, x, y, str(i), RED, font)
+        draw.ellipse((x - (badge_r + 10), y - (badge_r + 10), x + (badge_r + 10), y + (badge_r + 10)), fill=(255, 255, 255, 235))
+        draw.ellipse((x - badge_r, y - badge_r, x + badge_r, y + badge_r), fill=RED)
+        draw_centered_text(x, y, str(i), fill=(255, 255, 255, 255), shadow=True)
 
     out = BytesIO()
     img.save(out, format="PNG")
@@ -998,10 +831,8 @@ def overlay_markers_on_static_map(
     return out
 
 def try_build_map_with_fallback(lat: float, lng: float, zoom: int, pois: List[Dict], show_distances: bool) -> BytesIO:
-    if not MAPBOX_KEY:
-        return _make_map_placeholder_png("Mapbox Token fehlt", w=1280, h=720)
     try:
-        base = mapbox_static_image(center_lat=lat, center_lng=lng, zoom=zoom)
+        base = gmaps_static_image(center=f"{lat},{lng}", zoom=zoom, maptype="hybrid")
         return overlay_markers_on_static_map(
             base, lat, lng, zoom, pois,
             show_poi_badges=bool(show_distances),
@@ -1009,7 +840,12 @@ def try_build_map_with_fallback(lat: float, lng: float, zoom: int, pois: List[Di
         )
     except Exception as e:
         msg = str(e)
-        msg = f"Karte aktuell nicht verfügbar. ({msg})"
+        if "403" in msg:
+            msg = "Google Maps: 403 (Billing/Restriktionen/Key)"
+        elif "400" in msg:
+            msg = "Google Maps: 400 (Parameter/Size/Zoom)"
+        else:
+            msg = f"Karte aktuell nicht verfügbar. ({msg})"
         return _make_map_placeholder_png(msg, w=1280, h=720)
 
 # ============================================================
@@ -1079,7 +915,6 @@ def add_textbox_compact(
     tf.margin_top = Pt(pad_tb)
     tf.margin_bottom = Pt(pad_tb)
     tf.vertical_anchor = v_anchor
-
     p = tf.paragraphs[0]
     p.alignment = align
     p.line_spacing = leading
@@ -1127,55 +962,6 @@ def add_picture(slide, img_buf: Optional[BytesIO], x, y, w, h, placeholder_text=
         return None
     return slide.shapes.add_picture(img_buf, Inches(x), Inches(y), width=Inches(w), height=Inches(h))
 
-def add_image_cover(slide, img_buf: Optional[BytesIO], x, y, w, h, placeholder_text=None, placeholder_color=RGBColor(110, 110, 110)):
-    if not img_buf:
-        if placeholder_text:
-            add_textbox(slide, x, y, w, h, placeholder_text, size=12, color=placeholder_color, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
-        return None
-    try:
-        img_buf.seek(0)
-        with PILImage.open(img_buf) as im:
-            img_w, img_h = im.size
-        img_buf.seek(0)
-        pic = slide.shapes.add_picture(img_buf, Inches(x), Inches(y), width=Inches(w), height=Inches(h))
-        if img_w and img_h:
-            img_ar = img_w / img_h
-            box_ar = w / h
-            if img_ar > box_ar:
-                new_w = img_h * box_ar
-                crop = max(0.0, (img_w - new_w) / img_w / 2)
-                pic.crop_left = crop
-                pic.crop_right = crop
-            elif img_ar < box_ar:
-                new_h = img_w / box_ar
-                crop = max(0.0, (img_h - new_h) / img_h / 2)
-                pic.crop_top = crop
-                pic.crop_bottom = crop
-        return pic
-    except Exception:
-        return add_picture(slide, img_buf, x, y, w, h, placeholder_text=placeholder_text, placeholder_color=placeholder_color)
-
-def add_image_contain(slide, img_buf: Optional[BytesIO], x, y, w, h, placeholder_text=None, placeholder_color=RGBColor(110, 110, 110)):
-    if not img_buf:
-        if placeholder_text:
-            add_textbox(slide, x, y, w, h, placeholder_text, size=12, color=placeholder_color, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
-        return None
-    try:
-        img_buf.seek(0)
-        with PILImage.open(img_buf) as im:
-            img_w, img_h = im.size
-        img_buf.seek(0)
-        if not img_w or not img_h:
-            return add_picture(slide, img_buf, x, y, w, h, placeholder_text=placeholder_text, placeholder_color=placeholder_color)
-        scale = min(w / img_w, h / img_h)
-        new_w = img_w * scale
-        new_h = img_h * scale
-        x_off = x + (w - new_w) / 2
-        y_off = y + (h - new_h) / 2
-        return slide.shapes.add_picture(img_buf, Inches(x_off), Inches(y_off), width=Inches(new_w), height=Inches(new_h))
-    except Exception:
-        return add_picture(slide, img_buf, x, y, w, h, placeholder_text=placeholder_text, placeholder_color=placeholder_color)
-
 def add_logo(slide, logo_png: Optional[BytesIO], slide_w=13.333, x_override=None, y_override=None, w_override=None, h_override=None):
     if not logo_png:
         return
@@ -1220,13 +1006,13 @@ def add_3d_value(
     main=RGBColor(20, 20, 20), shadow=RGBColor(210, 210, 210),
     dx=0.02, dy=0.02, bold=False, align=PP_ALIGN.LEFT
 ):
-    add_textbox(slide, x + dx, y + dy, w, h, text, size=size, bold=bold, color=shadow, align=align, v_anchor=MSO_ANCHOR.MIDDLE)
-    add_textbox(slide, x, y, w, h, text, size=size, bold=bold, color=main, align=align, v_anchor=MSO_ANCHOR.MIDDLE)
+    add_textbox(slide, x + dx, y + dy, w, h, text, size=size, bold=bold, color=shadow, align=align, v_anchor=MSO_ANCHOR.TOP)
+    add_textbox(slide, x, y, w, h, text, size=size, bold=bold, color=main, align=align, v_anchor=MSO_ANCHOR.TOP)
 
 # ============================================================
-# PPTX — TABLE
+# PPTX TABLE BORDER
 # ============================================================
-def _set_cell_border(cell, color="C0C0C0", width="12700"):
+def _set_cell_border(cell, color="C8C8C8", width="12700"):
     tc = cell._tc
     tcPr = tc.get_or_add_tcPr()
     for edge in ("a:lnL", "a:lnR", "a:lnT", "a:lnB"):
@@ -1234,6 +1020,10 @@ def _set_cell_border(cell, color="C0C0C0", width="12700"):
         if ln is None:
             ln = OxmlElement(edge)
             tcPr.append(ln)
+        ln.set("w", width)
+        ln.set("cap", "flat")
+        ln.set("cmpd", "sng")
+        ln.set("algn", "ctr")
         solidFill = ln.find(qn("a:solidFill"))
         if solidFill is None:
             solidFill = OxmlElement("a:solidFill")
@@ -1243,16 +1033,17 @@ def _set_cell_border(cell, color="C0C0C0", width="12700"):
             srgbClr = OxmlElement("a:srgbClr")
             solidFill.append(srgbClr)
         srgbClr.set("val", color)
-        ln.set("w", width)
+        prstDash = ln.find(qn("a:prstDash"))
+        if prstDash is None:
+            prstDash = OxmlElement("a:prstDash")
+            ln.append(prstDash)
+        prstDash.set("val", "solid")
 
 def add_table(
     slide, x, y, w, h, rows: List[List[str]],
-    header_fill=RGBColor(230, 230, 230),
-    header_text=RGBColor(0, 0, 0),
-    zebra_a=RGBColor(255, 255, 255),
-    zebra_b=RGBColor(246, 246, 246),
-    text_color=RGBColor(20, 20, 20),
-    border_hex="D0D0D0",
+    header_fill=TABLE_GREY, header_text=RGBColor(255, 255, 255),
+    zebra_a=RGBColor(255, 255, 255), zebra_b=RGBColor(248, 248, 248),
+    text_color=RGBColor(20, 20, 20), border_hex="D0D0D0"
 ):
     n_rows = len(rows)
     n_cols = max(len(r) for r in rows)
@@ -1271,42 +1062,28 @@ def add_table(
     for r in range(n_rows):
         for c in range(n_cols):
             cell = tbl.cell(r, c)
-            is_header = r == 0
+            tf = cell.text_frame
+            tf.clear()
+            tf.word_wrap = False
+            tf.margin_left = Pt(4)
+            tf.margin_right = Pt(4)
+            tf.margin_top = Pt(2)
+            tf.margin_bottom = Pt(2)
+            tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+
+            p = tf.paragraphs[0]
+            p.alignment = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT
+            run = p.add_run()
+            run.text = str(rows[r][c]) if c < len(rows[r]) else ""
+            run.font.size = Pt(8.0 if r == 0 else 8.2)
             is_total = (rows[r][0] == "Summe") if r < len(rows) else False
-            align = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT
-            cell_text = str(rows[r][c]) if c < len(rows[r]) else ""
-            set_table_cell_text(
-                cell,
-                cell_text,
-                align=align,
-                size=8.0 if is_header else 8.2,
-                bold=True if (is_header or is_total) else False,
-                color=header_text if is_header else text_color,
-                wrap=True if is_header else False,
-            )
+            run.font.bold = True if (r == 0 or is_total) else False
+            run.font.color.rgb = header_text if r == 0 else text_color
 
             cell.fill.solid()
             cell.fill.fore_color.rgb = header_fill if r == 0 else (zebra_a if (r % 2 == 0) else zebra_b)
             _set_cell_border(cell, color=border_hex, width="12700")
     return tbl
-
-def set_table_cell_text(cell, text: str, align=PP_ALIGN.LEFT, size=8.2, bold=False, color=RGBColor(20, 20, 20), wrap=True):
-    tf = cell.text_frame
-    tf.clear()
-    tf.word_wrap = bool(wrap)
-    tf.margin_left = Pt(4)
-    tf.margin_right = Pt(4)
-    tf.margin_top = Pt(2)
-    tf.margin_bottom = Pt(2)
-    tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-
-    p = tf.paragraphs[0]
-    p.alignment = align
-    run = p.add_run()
-    run.text = text or ""
-    run.font.size = Pt(size)
-    run.font.bold = bold
-    run.font.color.rgb = color
 
 # ============================================================
 # PPTX — DISTANCE LIST
@@ -1324,7 +1101,7 @@ def draw_poi_list_vertical(slide, x, y, w, h, pois: List[Dict], palette):
     inner_x, inner_y = x + pad, y + pad
     inner_w, inner_h = w - 2 * pad, h - 2 * pad
 
-    items = _sorted_pois_by_distance(pois)[:6]
+    items = (pois or [])[:6]
     if not items:
         rect(slide, inner_x, inner_y, inner_w, inner_h, fill=TILE, line=LINEC, lw=1)
         add_textbox_compact(slide, inner_x, inner_y, inner_w, inner_h,
@@ -1339,15 +1116,13 @@ def draw_poi_list_vertical(slide, x, y, w, h, pois: List[Dict], palette):
         gapy = 0.04
         row_h = (inner_h - gapy * (n - 1)) / n
 
-    num_col_w = min(0.40, inner_w * 0.18)
     dist_col_w = min(1.10, inner_w * 0.36)
-    name_col_w = inner_w - dist_col_w - num_col_w
+    name_col_w = inner_w - dist_col_w
 
     for i, p in enumerate(items):
         cy = inner_y + i * (row_h + gapy)
         rect(slide, inner_x, cy, inner_w, row_h, fill=TILE, line=LINEC, lw=1)
-        rect(slide, inner_x, cy, 0.08, row_h, fill=ACC, line=ACC, lw=0)
-        rect(slide, inner_x, cy, num_col_w, row_h, fill=ACC, line=ACC, lw=0)
+        rect(slide, inner_x, cy, 0.045, row_h, fill=ACC, line=ACC, lw=0)
 
         name = ellipsize((p.get("name") or "").strip() or "—", 44)
         label = ellipsize((p.get("label") or "").strip(), 32)
@@ -1356,13 +1131,11 @@ def draw_poi_list_vertical(slide, x, y, w, h, pois: List[Dict], palette):
         top_h = row_h * 0.60
         bot_h = row_h - top_h
 
-        add_textbox_compact(slide, inner_x, cy, num_col_w, row_h,
-                            str(i + 1), size=11.0, bold=True, color=TILE, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
-        add_text_autofit_compact(slide, inner_x + num_col_w + 0.05, cy + 0.01, name_col_w - 0.10, top_h - 0.02,
+        add_text_autofit_compact(slide, inner_x + 0.075, cy + 0.01, name_col_w - 0.11, top_h - 0.02,
                                  name, start_size=9.0, min_size=6.8, color=TEXT, bold=True, align=PP_ALIGN.LEFT)
-        add_text_autofit_compact(slide, inner_x + num_col_w + 0.05 + name_col_w, cy + 0.01, dist_col_w - 0.12, top_h - 0.02,
+        add_text_autofit_compact(slide, inner_x + 0.075 + name_col_w, cy + 0.01, dist_col_w - 0.12, top_h - 0.02,
                                  d, start_size=8.8, min_size=6.8, color=TEXT, bold=False, align=PP_ALIGN.RIGHT)
-        add_text_autofit_compact(slide, inner_x + num_col_w + 0.05, cy + top_h, inner_w - num_col_w - 0.15, bot_h,
+        add_text_autofit_compact(slide, inner_x + 0.075, cy + top_h, inner_w - 0.15, bot_h,
                                  label, start_size=7.9, min_size=6.5, color=GREY, bold=False, align=PP_ALIGN.LEFT)
 
 # ============================================================
@@ -1378,6 +1151,9 @@ def get_logo_path_ui() -> Optional[str]:
 # ============================================================
 # Step navigation
 # ============================================================
+if "step" not in st.session_state:
+    st.session_state.step = 1
+
 def set_step(n: int):
     st.session_state.step = int(n)
 
@@ -1390,17 +1166,12 @@ def step_label(step_id: int) -> str:
     }
     return labels.get(step_id, f"Schritt {step_id}")
 
-def is_step1_complete() -> bool:
-    street_full = (st.session_state.get("street_full") or "").strip()
-    city = (st.session_state.get("city") or "").strip()
-    projektart = (st.session_state.get("projektart") or "").strip()
-    return bool(street_full) and bool(city) and bool(projektart)
-
-def is_step2_complete() -> bool:
-    return is_step1_complete() and bool(st.session_state.get("step2_visited")) and bool(st.session_state.get("table_selected_cols"))
-
-def is_step3_complete() -> bool:
-    return is_step2_complete() and bool(st.session_state.get("step3_visited"))
+def render_stepper(active: int):
+    chips = []
+    for i in range(1, 5):
+        cls = "step-chip active" if i == active else "step-chip"
+        chips.append(f"<span class='{cls}'>Schritt {i} · {step_label(i)}</span>")
+    st.markdown("<div class='cos-stepper'>" + "".join(chips) + "</div>", unsafe_allow_html=True)
 
 # ============================================================
 # Fixed company data
@@ -1432,41 +1203,35 @@ with hL:
         unsafe_allow_html=True,
     )
     st.markdown("</div>", unsafe_allow_html=True)
+    render_stepper(st.session_state.step)
 
 with hR:
     if logo_path_ui:
         st.image(logo_path_ui, width=120)
-
-step1_done = is_step1_complete()
-step2_done = is_step2_complete()
-step3_done = is_step3_complete()
 
 nav = st.columns(4, gap="small")
 with nav[0]:
     if st.button("1 · Adresse", use_container_width=True):
         set_step(1)
 with nav[1]:
-    if st.button("2 · Tabelle", use_container_width=True, disabled=not step1_done):
+    if st.button("2 · Tabelle", use_container_width=True):
         set_step(2)
 with nav[2]:
-    if st.button("3 · Bilder", use_container_width=True, disabled=not step2_done):
+    if st.button("3 · Bilder", use_container_width=True):
         set_step(3)
 with nav[3]:
-    if st.button("4 · Export", use_container_width=True, disabled=not step3_done):
+    if st.button("4 · Export", use_container_width=True):
         set_step(4)
 
 st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
 
-if st.session_state.step > 1 and not step1_done:
-    set_step(1)
-elif st.session_state.step > 2 and not step2_done:
-    set_step(2)
-elif st.session_state.step > 3 and not step3_done:
-    set_step(3)
-
 # ============================================================
 # Session init helper
 # ============================================================
+def ss_init(key, value):
+    if key not in st.session_state:
+        st.session_state[key] = value
+
 def card_start(title: str, desc: str = ""):
     st.markdown("<div class='cos-card'>", unsafe_allow_html=True)
     st.markdown(f"<div class='cos-card-title'>{title}</div>", unsafe_allow_html=True)
@@ -1480,40 +1245,48 @@ def card_end():
 # Step 1 — Adresse & Basis + Karten-Zoom + Marker-Schalter
 # (Hausnummerfeld entfernt -> Straße inkl. Hausnummer)
 # ============================================================
+ss_init("expose_type", "Bank")
+ss_init("street_full", "Babelsberger Straße 30/32")
+ss_init("city", "Potsdam")
+ss_init("district", "Stadtmitte")
+ss_init("projektart", "Neubau – Mixed Use")
+
+ss_init("macro_zoom", 9)
+ss_init("micro_zoom", 17)
+ss_init("macro_show_markers", True)
+ss_init("micro_show_markers", True)
+
 if st.session_state.step == 1:
     card_start("1) Adresse & Basis", "Zentrale Projektdaten für die Titelseiten und Karten.")
-    st.selectbox(
-        "Exposé-Typ",
-        ["Intern", "Banken"],
-        index=0 if st.session_state.expose_type == "Intern" else 1,
-        key="expose_type",
-    )
-    if st.session_state.expose_type == "Banken":
-        st.info("Hinweis: Banken-Exposé folgt später.")
+    topA, topB = st.columns([1, 1], gap="large")
+    with topA:
+        st.session_state.expose_type = st.selectbox("Exposé-Typ", ["Intern", "Bank"], index=0 if st.session_state.expose_type == "Intern" else 1)
+    with topB:
+        st.markdown("<div class='small-muted'>&nbsp;</div>", unsafe_allow_html=True)
 
     a1, a3, a4 = st.columns([1.55, 1.0, 1.0], gap="large")
     with a1:
-        st.text_input("Straße inkl. Hausnummer", value=st.session_state.street_full, key="street_full")
+        st.session_state.street_full = st.text_input("Straße inkl. Hausnummer", value=st.session_state.street_full)
     with a3:
-        st.text_input("Stadt", value=st.session_state.city, key="city")
+        st.session_state.city = st.text_input("Stadt", value=st.session_state.city)
     with a4:
-        st.text_input("Stadtteil/Bezirk", value=st.session_state.district, key="district")
+        st.session_state.district = st.text_input("Stadtteil/Bezirk", value=st.session_state.district)
 
-    st.text_input("Projektart (Titel)", value=st.session_state.projektart, key="projektart")
+    st.session_state.projektart = st.text_input("Projektart (Titel)", value=st.session_state.projektart)
     card_end()
 
     card_start("Karten-Einstellung", "Zoom + optionale Distanzpunkte. Die Zielscheibe (Standort) wird immer angezeigt.")
     z1, z2 = st.columns([1, 1], gap="large")
     with z1:
-        st.slider("Makrolage: Zoom (weiter weg = kleinere Zahl)", min_value=4, max_value=16, value=int(st.session_state.macro_zoom), key="macro_zoom")
+        st.session_state.macro_zoom = st.slider("Makrolage: Zoom (weiter weg = kleinere Zahl)", min_value=4, max_value=16, value=int(st.session_state.macro_zoom))
     with z2:
-        st.slider("Mikrolage: Zoom (näher dran = größere Zahl)", min_value=14, max_value=20, value=int(st.session_state.micro_zoom), key="micro_zoom")
+        st.session_state.micro_zoom = st.slider("Mikrolage: Zoom (näher dran = größere Zahl)", min_value=14, max_value=20, value=int(st.session_state.micro_zoom))
 
     c1, c2 = st.columns([1, 1], gap="large")
     with c1:
-        st.checkbox("Makrolage: Distanzen anzeigen (1–6)", value=bool(st.session_state.macro_show_markers), key="macro_show_markers")
+        st.session_state.macro_show_markers = st.checkbox("Makrolage: Distanzen anzeigen (1–6)", value=bool(st.session_state.macro_show_markers))
     with c2:
-        st.checkbox("Mikrolage: Distanzen anzeigen (1–6)", value=bool(st.session_state.micro_show_markers), key="micro_show_markers")
+        st.session_state.micro_show_markers = st.checkbox("Mikrolage: Distanzen anzeigen (1–6)", value=bool(st.session_state.micro_show_markers))
     card_end()
 
     card_start("Karten-Vorschau", "Vorschau entspricht der PowerPoint (Hybrid-Karte).")
@@ -1532,111 +1305,289 @@ if st.session_state.step == 1:
             st.markdown("<div class='small-muted'><b>Mikrolage</b></div>", unsafe_allow_html=True)
             mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
             st.image(mi, use_container_width=True)
-        st.session_state["aerial_preview_images"] = [m, mi]
-        if st.session_state.get("aerial_preview_images"):
-            st.markdown("<div class='small-muted'><b>Luftbild-Vorschau</b></div>", unsafe_allow_html=True)
-            imgs = st.session_state.get("aerial_preview_images") or []
-            cols = st.columns(3, gap="small")
-            for idx, img in enumerate(imgs):
-                with cols[idx % 3]:
-                    st.image(img, use_container_width=True)
     except Exception as e:
         st.error(f"Karten-Vorschau nicht möglich: {e}")
     card_end()
 
-# ============================================================
-# Step 2 — Tabelle / Eckdaten (Dynamische Spalten)
-# ============================================================
-TABLE_COLUMNS = ["WE", "GE", "Zi", "EH", "ST", "GA", "APP"]
+    nav1, nav2 = st.columns([1, 1], gap="large")
+    with nav2:
+        if st.button("Weiter zu Schritt 2 →", use_container_width=True):
+            set_step(2)
 
-def _ensure_table_rows(selected_cols: List[str]) -> List[Dict]:
-    rows = st.session_state.get("table_rows") or []
-    updated = []
-    for row in rows:
-        new_row = {col: float(row.get(col, 0.0) or 0.0) for col in selected_cols}
-        updated.append(new_row)
-    if not updated:
-        updated = [{col: 0.0 for col in selected_cols} for _ in range(3)]
-    return updated
+# ============================================================
+# Step 2 — Tabelle / Eckdaten (Kürzel) + BGF o.i./u.i. + GRZ/GFZ + Preview + freie Fußnote
+# (Nur pro Einheit & pro m² – kein Kaufpreis)
+# ============================================================
+ss_init("site_area_m2", 0.0)          # Grundstücksfläche
+ss_init("site_coverage_m2", 0.0)      # Grundfläche (überbaute Fläche)
+ss_init("gross_floor_area_m2", 0.0)   # Geschossfläche (für GFZ)
+ss_init("free_footnote", "")          # frei editierbar
+
+# Nutzungen: erst auswählen, dann Eingaben anzeigen
+UNIT_PRESETS = [
+    {"id": "WE", "code": "WE", "label": "Wohnen"},
+    {"id": "GE", "code": "GE", "label": "Gewerbe"},
+    {"id": "Zi", "code": "Zi", "label": "Zimmer"},
+    {"id": "EH", "code": "EH", "label": "Einheiten"},
+    {"id": "APP", "code": "APP", "label": "Apartments"},
+    {"id": "ST_oi", "code": "ST", "label": "Stellplätze o.i."},
+    {"id": "ST_ui", "code": "ST", "label": "Stellplätze u.i."},
+    {"id": "GA", "code": "GA", "label": "Garagen"},
+]
+
+ss_init("active_units", ["WE", "GE", "ST_oi"])
+
+DEFAULT_UNIT_VALUES = {
+    "WE": {
+        "bgf_oi": 3100.0,
+        "bgf_ui": 120.0,
+        "nf": 2600.0,
+        "qty": 48,
+        "bill": "pro_m2",
+        "rate": 15.5,
+        "marker": "",
+    },
+    "GE": {
+        "bgf_oi": 1350.0,
+        "bgf_ui": 90.0,
+        "nf": 1100.0,
+        "qty": 5,
+        "bill": "pro_m2",
+        "rate": 18.0,
+        "marker": "",
+    },
+    "ST_oi": {
+        "bgf_oi": 140.0,
+        "bgf_ui": 0.0,
+        "nf": 0.0,
+        "qty": 40,
+        "bill": "pro_einheit",
+        "rate": 65.0,
+        "marker": "",
+    },
+}
+ss_init(
+    "unit_data",
+    {
+        u["id"]: {
+            "code": u["code"],
+            "label": u["label"],
+            "bgf_oi": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("bgf_oi", 0.0),
+            "bgf_ui": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("bgf_ui", 0.0),
+            "nf": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("nf", 0.0),
+            "qty": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("qty", 0),
+            "bill": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("bill", "pro_einheit" if u["id"] != "GE" else "pro_m2"),
+            "rate": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("rate", 0.0),
+            "marker": DEFAULT_UNIT_VALUES.get(u["id"], {}).get("marker", ""),
+        }
+        for u in UNIT_PRESETS
+    },
+)
+
+BILLING = {
+    "pro_einheit": "NM pro Einheit/Monat (€)",
+    "pro_m2": "NM pro m²/Monat (€)",
+}
+
+
+def compute_row(row: dict) -> dict:
+    code = (row.get("code") or "").strip()
+    label = (row.get("label") or "").strip()
+    bgf_oi = float(row.get("bgf_oi") or 0.0)
+    bgf_ui = float(row.get("bgf_ui") or 0.0)
+    nf = float(row.get("nf") or 0.0)
+    qty = int(row.get("qty") or 0)
+    bill = row.get("bill") or "pro_einheit"
+    rate = float(row.get("rate") or 0.0)
+    marker = (row.get("marker") or "").strip()
+
+    bgf_total = bgf_oi + bgf_ui
+
+    # Monatsnetto
+    if bill == "pro_m2":
+        nm_month = nf * rate if nf and rate else 0.0
+        nm_unit = (nm_month / qty) if qty else 0.0
+        nm_m2 = rate
+    else:  # pro_einheit
+        nm_month = qty * rate if qty and rate else 0.0
+        nm_unit = rate
+        nm_m2 = (nm_month / nf) if nf else 0.0
+
+    nme_pa = nm_month * 12.0
+
+    return {
+        "code": code, "label": label, "marker": marker,
+        "bgf_oi": bgf_oi, "bgf_ui": bgf_ui, "bgf_total": bgf_total,
+        "nf": nf, "qty": qty, "bill": bill, "rate": rate,
+        "nm_month": nm_month, "nm_unit": nm_unit, "nm_m2": nm_m2, "nme_pa": nme_pa
+    }
 
 def build_table_rows_kurzeln() -> Tuple[List[List[str]], Dict[str, float]]:
-    cols = st.session_state.get("table_selected_cols") or []
-    rows = st.session_state.get("table_rows") or []
-    header = ["Position"] + cols + ["Summe"]
-    table_rows = [header]
+    header = [
+        "Kürzel / Nutzung",
+        "BGF o.i. (m²)",
+        "BGF u.i. (m²)",
+        "BGF ges. (m²)",
+        "NF (m²)",
+        "Anzahl",
+        "NM / Monat",
+        "NM / Einheit",
+        "NM / m²",
+        "NME p.a."
+    ]
 
-    col_totals = {col: 0.0 for col in cols}
-    grand_total = 0.0
-    for idx, row in enumerate(rows, start=1):
-        row_sum = 0.0
-        out_row = [f"Zeile {idx}"]
-        for col in cols:
-            val = float(row.get(col, 0.0) or 0.0)
-            row_sum += val
-            col_totals[col] += val
-            out_row.append(num_de(val, 0))
-        out_row.append(num_de(row_sum, 0))
-        table_rows.append(out_row)
-        grand_total += row_sum
+    active_rows = []
+    for unit_id in st.session_state.active_units:
+        row = st.session_state.unit_data.get(unit_id)
+        if row:
+            active_rows.append(row)
+    computed = [compute_row(r) for r in active_rows]
 
-    total_row = ["Summe"] + [num_de(col_totals[col], 0) for col in cols] + [num_de(grand_total, 0)]
-    table_rows.append(total_row)
+    sum_bgf_oi = sum(x["bgf_oi"] for x in computed)
+    sum_bgf_ui = sum(x["bgf_ui"] for x in computed)
+    sum_bgf = sum(x["bgf_total"] for x in computed)
+    sum_nf = sum(x["nf"] for x in computed)
+    sum_nm_month = sum(x["nm_month"] for x in computed)
+    sum_nme = sum(x["nme_pa"] for x in computed)
+
+    rows = [header]
+    for x in computed:
+        name = f"{x['code']} – {x['label']}{x['marker']}"
+        rows.append([
+            name,
+            area(x["bgf_oi"], 0) if x["bgf_oi"] else "—",
+            area(x["bgf_ui"], 0) if x["bgf_ui"] else "—",
+            area(x["bgf_total"], 0) if x["bgf_total"] else "—",
+            area(x["nf"], 0) if x["nf"] else "—",
+            str(x["qty"]) if x["qty"] else "—",
+            euro(x["nm_month"], 0) if x["nm_month"] else "—",
+            euro(x["nm_unit"], 0) if x["nm_unit"] else "—",
+            euro(x["nm_m2"], 2) if x["nm_m2"] else "—",
+            euro(x["nme_pa"], 0) if x["nme_pa"] else "—",
+        ])
+
+    nm_m2_total = (sum_nm_month / sum_nf) if sum_nf else 0.0
+    rows.append([
+        "Summe",
+        area(sum_bgf_oi, 0) if sum_bgf_oi else "—",
+        area(sum_bgf_ui, 0) if sum_bgf_ui else "—",
+        area(sum_bgf, 0) if sum_bgf else "—",
+        area(sum_nf, 0) if sum_nf else "—",
+        "",
+        euro(sum_nm_month, 0) if sum_nm_month else "—",
+        "",
+        euro(nm_m2_total, 2) if nm_m2_total else "—",
+        euro(sum_nme, 0) if sum_nme else "—",
+    ])
 
     totals = {
-        "sum_bgf": float(grand_total),
-        "sum_nf": float(grand_total),
-        "sum_nm_month": 0.0,
-        "sum_nme": 0.0,
+        "sum_bgf_oi": float(sum_bgf_oi),
+        "sum_bgf_ui": float(sum_bgf_ui),
+        "sum_bgf": float(sum_bgf),
+        "sum_nf": float(sum_nf),
+        "sum_nm_month": float(sum_nm_month),
+        "sum_nme": float(sum_nme),
     }
-    return table_rows, totals
+    return rows, totals
+
+def ratio_str(v: float) -> str:
+    if v <= 0:
+        return "—"
+    return f"{v:.2f}".replace(".", ",")
 
 if st.session_state.step == 2:
-    st.session_state.step2_visited = True
-    card_start("2) Tabelle / Eckdaten", "Erst Spalten auswählen, dann Werte eintragen.")
-
-    st.multiselect(
-        "Spalten auswählen",
-        TABLE_COLUMNS,
-        default=st.session_state.table_selected_cols,
-        key="table_selected_cols",
-    )
-    selected_cols = st.session_state.get("table_selected_cols") or []
-    st.session_state.table_rows = _ensure_table_rows(selected_cols)
+    card_start("2) Tabelle / Eckdaten (Kürzel)", "Einheiten auswählen und nur die relevanten Eingaben anzeigen.")
+    st.markdown("<div class='small-muted'>WE / GE / Zi / EH / ST (o.i./u.i.) / GA / APP frei kombinierbar. BGF getrennt nach o.i. / u.i. möglich.</div>", unsafe_allow_html=True)
     card_end()
 
-    card_start("Grundstück", "Grundstücksangaben.")
-    st.number_input("Grundstücksfläche (m²)", 0.0, value=float(st.session_state.site_area_m2), key="site_area_m2")
-    st.metric("Grundstück", area(st.session_state.site_area_m2, 0) if st.session_state.site_area_m2 else "—")
+    card_start("Grundstück / Kennzahlen", "Basiswerte für GRZ/GFZ und Grundstücksangaben.")
+    g1, g2, g3 = st.columns(3, gap="large")
+    with g1:
+        st.session_state.site_area_m2 = st.number_input("Grundstücksfläche (m²)", 0.0, value=float(st.session_state.site_area_m2))
+    with g2:
+        st.session_state.site_coverage_m2 = st.number_input("Grundfläche / überbaute Fläche (m²)", 0.0, value=float(st.session_state.site_coverage_m2))
+    with g3:
+        st.session_state.gross_floor_area_m2 = st.number_input("Geschossfläche (m²)", 0.0, value=float(st.session_state.gross_floor_area_m2))
+
+    grz = safe_div(st.session_state.site_coverage_m2, st.session_state.site_area_m2) if st.session_state.site_area_m2 else 0.0
+    gfz = safe_div(st.session_state.gross_floor_area_m2, st.session_state.site_area_m2) if st.session_state.site_area_m2 else 0.0
+
+    k1, k2, k3 = st.columns(3, gap="large")
+    with k1:
+        st.metric("GRZ", ratio_str(grz))
+    with k2:
+        st.metric("GFZ", ratio_str(gfz))
+    with k3:
+        st.metric("Grundstück", area(st.session_state.site_area_m2, 0) if st.session_state.site_area_m2 else "—")
     card_end()
 
-    card_start("Eingaben", "Daten nach Spaltenauswahl editieren.")
-    if not selected_cols:
-        st.markdown("<div class='small-muted'>Bitte mindestens eine Spalte auswählen.</div>", unsafe_allow_html=True)
+    card_start("Einheiten auswählen", "Bitte zuerst die benötigten Einheiten aktivieren. Nur aktivierte Einheiten werden angezeigt und berechnet.")
+    selected = []
+    cols = st.columns(4, gap="small")
+    for idx, unit in enumerate(UNIT_PRESETS):
+        with cols[idx % 4]:
+            is_checked = unit["id"] in st.session_state.active_units
+            checked = st.checkbox(f"{unit['code']} – {unit['label']}", value=is_checked, key=f"sel_{unit['id']}")
+            if checked:
+                selected.append(unit["id"])
+    st.session_state.active_units = selected
+    card_end()
+
+    card_start("Eingaben je Einheit", "Parameter je Nutzung. Nur aktive Einheiten werden angezeigt.")
+    if not st.session_state.active_units:
+        st.markdown("<div class='small-muted'>Bitte mindestens eine Einheit auswählen.</div>", unsafe_allow_html=True)
     else:
-        st.data_editor(
-            st.session_state.table_rows,
-            use_container_width=True,
-            num_rows="fixed",
-            key="table_editor",
-        )
-        if st.session_state.get("table_editor") is not None:
-            st.session_state.table_rows = _ensure_table_rows(selected_cols)
-            for idx, row in enumerate(st.session_state.table_editor):
-                for col in selected_cols:
-                    st.session_state.table_rows[idx][col] = float(row.get(col, 0.0) or 0.0)
+        for unit_id in st.session_state.active_units:
+            row = st.session_state.unit_data.get(unit_id, {})
+            ss_init(f"bgfoi_{unit_id}", float(row.get("bgf_oi", 0.0)))
+            ss_init(f"bgfui_{unit_id}", float(row.get("bgf_ui", 0.0)))
+            ss_init(f"nf_{unit_id}", float(row.get("nf", 0.0)))
+            ss_init(f"qty_{unit_id}", int(row.get("qty", 0)))
+            ss_init(f"bill_{unit_id}", row.get("bill", "pro_einheit"))
+            ss_init(f"rate_{unit_id}", float(row.get("rate", 0.0)))
+            ss_init(f"marker_{unit_id}", row.get("marker", ""))
+            st.markdown(f"<div class='small-muted'><b>{row.get('code','')} – {row.get('label','')}</b></div>", unsafe_allow_html=True)
+
+            d1, d2, d3, d4 = st.columns([1, 1, 1, 1], gap="large")
+            with d1:
+                row["bgf_oi"] = st.number_input("BGF o.i. (m²)", 0.0, key=f"bgfoi_{unit_id}")
+            with d2:
+                row["bgf_ui"] = st.number_input("BGF u.i. (m²)", 0.0, key=f"bgfui_{unit_id}")
+            with d3:
+                row["nf"] = st.number_input("NF (m²)", 0.0, key=f"nf_{unit_id}")
+            with d4:
+                row["qty"] = st.number_input("Anzahl", 0, key=f"qty_{unit_id}")
+
+            e1, e2, e3 = st.columns([1, 1, 1], gap="large")
+            with e1:
+                row["bill"] = st.selectbox(
+                    "Abrechnung",
+                    list(BILLING.keys()),
+                    format_func=lambda k: BILLING[k],
+                    key=f"bill_{unit_id}",
+                )
+            with e2:
+                row["rate"] = st.number_input(BILLING.get(row["bill"], "Ansatz"), 0.0, key=f"rate_{unit_id}")
+            with e3:
+                row["marker"] = st.text_input("Marker (optional, z.B. * / **)", key=f"marker_{unit_id}")
+
+            st.session_state.unit_data[unit_id] = row
+            st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
     card_end()
 
-    card_start("Preview: Tabelle / Rechnung", "Auswahl und Summen.")
+    card_start("Preview: Tabelle / Rechnung", "Nur aktivierte Einheiten werden berücksichtigt.")
     rows, totals = build_table_rows_kurzeln()
+
     kk1, kk2, kk3, kk4 = st.columns(4, gap="large")
     with kk1:
-        st.metric("Summe gesamt", num_de(totals["sum_bgf"], 0) if totals["sum_bgf"] else "—")
+        st.metric("BGF gesamt", area(totals["sum_bgf"], 0) if totals["sum_bgf"] else "—")
     with kk2:
-        st.metric("Summe Zeilen", num_de(totals["sum_nf"], 0) if totals["sum_nf"] else "—")
+        st.metric("NF gesamt", area(totals["sum_nf"], 0) if totals["sum_nf"] else "—")
     with kk3:
         st.metric("NM / Monat", euro(totals["sum_nm_month"], 0) if totals["sum_nm_month"] else "—")
     with kk4:
         st.metric("NME p.a.", euro(totals["sum_nme"], 0) if totals["sum_nme"] else "—")
+
     header = rows[0]
     body = rows[1:]
     table_as_dicts = [dict(zip(header, r + [""] * (len(header) - len(r)))) for r in body]
@@ -1644,8 +1595,16 @@ if st.session_state.step == 2:
     card_end()
 
     card_start("Freie Fußnote", "Optionaler Zusatz für die Tabelle.")
-    st.text_area("Fußnote(n) (frei)", value=st.session_state.free_footnote, height=90, key="free_footnote")
+    st.session_state.free_footnote = st.text_area("Fußnote(n) (frei)", value=st.session_state.free_footnote, height=90)
     card_end()
+
+    nav1, nav2 = st.columns([1, 1], gap="large")
+    with nav1:
+        if st.button("← Zurück zu Schritt 1", use_container_width=True):
+            set_step(1)
+    with nav2:
+        if st.button("Weiter zu Schritt 3 →", use_container_width=True):
+            set_step(3)
 
 # ============================================================
 # Step 3 — Uploads + Titel-Auswahl
@@ -1672,53 +1631,45 @@ def show_filenames(files, title: str):
     names = [getattr(f, "name", "Datei") for f in files]
     st.markdown(f"<div class='small-muted'><b>{title}:</b> " + " · ".join([f"{n}" for n in names]) + "</div>", unsafe_allow_html=True)
 
-def render_cover_preview(title: str, img_bytes: Optional[bytes], height: int = 160):
-    if not img_bytes:
-        st.markdown(f"<div class='small-muted'>{title}: —</div>", unsafe_allow_html=True)
-        return
-    b64 = image_bytes_to_base64(img_bytes)
-    st.markdown(
-        f"""
-        <div style="border:1px solid rgba(0,0,0,0.08); border-radius:12px; overflow:hidden; background:#fff; margin-bottom:8px;">
-            <div style="padding:6px 10px; font-size:12px; color:rgba(0,0,0,0.55); font-weight:700;">{title}</div>
-            <div style="width:100%; height:{height}px; background:#f2f2f2;">
-                <img src="data:image/jpeg;base64,{b64}" style="width:100%; height:100%; object-fit:contain; object-position:center; display:block;" />
-            </div>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+ss_init("deckbild", None)
+ss_init("visu_imgs", [])
+ss_init("flurkarte", None)
+ss_init("bauten_imgs", [])
+ss_init("floorplans", [])
+ss_init("gallery_title_choice", "Bilder aktueller Bautenstand")
+ss_init("bautenstand_text", "Aktueller Bautenstand")
+
+TITLE_CHOICES = [
+    "Bilder aktueller Bautenstand",
+    "Aktuelle Objektbilder (Bestand)",
+    "Bestandsbilder – Zustand bei Ankauf",
+    "Modernisierung – aktueller Stand",
+    "Kernsanierung – aktueller Stand",
+    "Projektstatus / Dokumentation",
+]
 
 if st.session_state.step == 3:
-    st.session_state.step3_visited = True
-    card_start("3) Bilder & Medien", "Uploads werden automatisch optimiert und in der Vorschau angezeigt.")
+    card_start("3) Bilder & Medien", "Uploads werden nicht als Vorschau angezeigt – nur Dateinamen.")
 
-    st.checkbox(
-        "Bilder automatisch verbessern (empfohlen)",
-        value=bool(st.session_state.auto_enhance),
-        key="auto_enhance",
+    st.session_state.gallery_title_choice = st.selectbox(
+        "Titel für diese Bildstrecke (Bautenstand/Objektbilder)",
+        TITLE_CHOICES,
+        index=TITLE_CHOICES.index(st.session_state.gallery_title_choice) if st.session_state.gallery_title_choice in TITLE_CHOICES else 0,
     )
-
-    st.text_input(
-        "",
-        value=st.session_state.bautenstand_text,
-        placeholder="Aktueller Bautenstand",
-        label_visibility="collapsed",
-        key="bautenstand_text",
-    )
+    st.session_state.bautenstand_text = st.text_input("Bautenstand (frei editierbar)", value=st.session_state.bautenstand_text)
     card_end()
 
     card_start("Uploads", "Dateien für Exposé und Visualisierungen.")
     upA, upB = st.columns([1.05, 1.0], gap="large")
     with upA:
-        deckbild = st.file_uploader("Deckblatt-Bild", ["png", "jpg", "jpeg"], key="deck_uploader")
+        deckbild = st.file_uploader("Deckblatt-Bild", ["png", "jpg", "jpeg"], key="deck")
         visu_imgs = st.file_uploader(
             "Visualisierungen (mehrere) – automatische Verteilung",
             ["png", "jpg", "jpeg"],
             accept_multiple_files=True,
-            key="visus_uploader",
+            key="visus",
         )
-        flurkarte = st.file_uploader("Flurkarte (optional)", ["png", "jpg", "jpeg"], key="flur_uploader")
+        flurkarte = st.file_uploader("Flurkarte (optional)", ["png", "jpg", "jpeg"], key="flur")
 
         show_filenames([deckbild] if deckbild else [], "Deckblatt")
         show_filenames(visu_imgs or [], "Visualisierungen")
@@ -1729,58 +1680,31 @@ if st.session_state.step == 3:
             "Bilder (Bautenstand/Objekt) – bis 8 pro Folie",
             ["png", "jpg", "jpeg"],
             accept_multiple_files=True,
-            key="bauten_uploader",
+            key="bau",
         )
         floorplans = st.file_uploader(
             "Grundrisse (mehrere) – pro Folie 1",
             ["png", "jpg", "jpeg"],
             accept_multiple_files=True,
-            key="floorplans_uploader",
+            key="fp",
         )
         show_filenames(bauten_imgs or [], "Bilderstrecke")
         show_filenames(floorplans or [], "Grundrisse")
     card_end()
 
-    st.session_state.deck_files = deckbild
-    st.session_state.visu_files = visu_imgs or []
-    st.session_state.flur_file = flurkarte
-    st.session_state.bauten_files = bauten_imgs or []
-    st.session_state.floorplans_files = floorplans or []
+    st.session_state.deckbild = deckbild
+    st.session_state.visu_imgs = visu_imgs or []
+    st.session_state.flurkarte = flurkarte
+    st.session_state.bauten_imgs = bauten_imgs or []
+    st.session_state.floorplans = floorplans or []
 
-    enhance = bool(st.session_state.auto_enhance)
-
-    st.session_state.deckbild_proc = preprocess_image(deckbild, 3200, 2100, max_px=3000, enhance=enhance) if deckbild else None
-    st.session_state.flurkarte_proc = preprocess_image(flurkarte, 3600, 2200, max_px=3000, enhance=enhance) if flurkarte else None
-
-    st.session_state.visu_imgs_proc = []
-    for u in (visu_imgs or []):
-        processed = preprocess_image(u, 3200, 1800, max_px=3000, enhance=enhance)
-        if processed:
-            st.session_state.visu_imgs_proc.append(processed)
-
-    st.session_state.bauten_imgs_proc = []
-    for u in (bauten_imgs or []):
-        processed = preprocess_image(u, 2400, 1500, max_px=3000, enhance=enhance)
-        if processed:
-            st.session_state.bauten_imgs_proc.append(processed)
-
-    st.session_state.floorplans_proc = []
-    for u in (floorplans or []):
-        processed = preprocess_image(u, 3600, 2200, max_px=3000, enhance=enhance)
-        if processed:
-            st.session_state.floorplans_proc.append(processed)
-
-    card_start("Vorschau (Cover)", "Bilder werden im Format „Cover“ dargestellt (ohne Verzerrung).")
-    prev_cols = st.columns(2, gap="large")
-    with prev_cols[0]:
-        render_cover_preview("Deckblatt", st.session_state.deckbild_proc, height=200)
-        render_cover_preview("Flurkarte", st.session_state.flurkarte_proc, height=200)
-    with prev_cols[1]:
-        first_visu = st.session_state.visu_imgs_proc[0] if st.session_state.visu_imgs_proc else None
-        first_bauten = st.session_state.bauten_imgs_proc[0] if st.session_state.bauten_imgs_proc else None
-        render_cover_preview("Visualisierung", first_visu, height=200)
-        render_cover_preview("Bautenstand", first_bauten, height=200)
-    card_end()
+    nav1, nav2 = st.columns([1, 1], gap="large")
+    with nav1:
+        if st.button("← Zurück zu Schritt 2", use_container_width=True):
+            set_step(2)
+    with nav2:
+        if st.button("Weiter zu Schritt 4 →", use_container_width=True):
+            set_step(4)
 
 # ============================================================
 # PPTX BUILD — HELPERS
@@ -1805,6 +1729,8 @@ def build_company_lines_for_businesscard(managing_director: str) -> List[str]:
 
 def build_project_description_text_kurzeln() -> str:
     rows, totals = build_table_rows_kurzeln()
+    grz = safe_div(float(st.session_state.site_coverage_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0)) if float(st.session_state.site_area_m2 or 0.0) else 0.0
+    gfz = safe_div(float(st.session_state.gross_floor_area_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0)) if float(st.session_state.site_area_m2 or 0.0) else 0.0
 
     facts = {
         "Adresse": f"{st.session_state.street_full}, {st.session_state.city} ({st.session_state.district})",
@@ -1814,6 +1740,8 @@ def build_project_description_text_kurzeln() -> str:
         "NM / Monat (€)": float(totals["sum_nm_month"] or 0.0),
         "NME p.a. (€)": float(totals["sum_nme"] or 0.0),
         "Grundstück (m²)": float(st.session_state.site_area_m2 or 0.0),
+        "GRZ": float(grz),
+        "GFZ": float(gfz),
         "Positionen": rows[1:-1],
     }
 
@@ -1853,6 +1781,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     W, H = 13.333, 7.5
 
     BG = PALETTE["BG"]
+    HEADBG = PALETTE["HEADER_BG"]
     LINEC = PALETTE["LINE"]
     ACC = PALETTE["ACC"]
     GREY = PALETTE["GREY"]
@@ -1873,15 +1802,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
     RIGHT_MARGIN = M
     CONTENT_W = W - CONTENT_X - RIGHT_MARGIN
 
-    def apply_slide_background(slide):
-        if BACKGROUND_IMAGE_PATH and os.path.exists(BACKGROUND_IMAGE_PATH):
-            slide.shapes.add_picture(BACKGROUND_IMAGE_PATH, Inches(0), Inches(0), width=Inches(W), height=Inches(H))
-            return True
-        set_bg(slide, BG)
-        return False
-
     def header2(slide, title_txt: str, subtitle_txt: str = ""):
-        apply_slide_background(slide)
+        set_bg(slide, BG)
+        rect(slide, 0, 0, W, TOP_H, fill=HEADBG, line=LINEC, lw=1)
         rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
 
         add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
@@ -1912,38 +1835,15 @@ def build_pptx() -> Tuple[BytesIO, str]:
         else:
             add_text_autofit(slide, x + 0.16, y + 0.14, w - 0.26, h - 0.26, "\n".join(lines), start_size=11.0, min_size=8.2, color=TEXT, align=PP_ALIGN.LEFT)
 
-    deckbild = st.session_state.get("deck_files", None)
-    visu_imgs = st.session_state.get("visu_files", [])
-    flurkarte = st.session_state.get("flur_file", None)
-    bauten_imgs = st.session_state.get("bauten_files", [])
-    floorplans = st.session_state.get("floorplans_files", [])
+    deckbild = st.session_state.get("deckbild", None)
+    visu_imgs = st.session_state.get("visu_imgs", [])
+    flurkarte = st.session_state.get("flurkarte", None)
+    bauten_imgs = st.session_state.get("bauten_imgs", [])
+    floorplans = st.session_state.get("floorplans", [])
 
-    enhance = bool(st.session_state.get("auto_enhance", True))
-
-    deck_bytes = st.session_state.get("deckbild_proc") or preprocess_image(deckbild, 3200, 2100, max_px=3000, enhance=enhance)
-    flur_bytes = st.session_state.get("flurkarte_proc") or preprocess_image(flurkarte, 3600, 2200, max_px=3000, enhance=enhance)
-    visu_bytes_list = st.session_state.get("visu_imgs_proc") or []
-    if not visu_bytes_list:
-        for u in (visu_imgs or []):
-            processed = preprocess_image(u, 3200, 1800, max_px=3000, enhance=enhance)
-            if processed:
-                visu_bytes_list.append(processed)
-    bauten_bytes_list = st.session_state.get("bauten_imgs_proc") or []
-    if not bauten_bytes_list:
-        for u in (bauten_imgs or []):
-            processed = preprocess_image(u, 2400, 1500, max_px=3000, enhance=enhance)
-            if processed:
-                bauten_bytes_list.append(processed)
-    floorplan_bytes_list = st.session_state.get("floorplans_proc") or []
-    if not floorplan_bytes_list:
-        for u in (floorplans or []):
-            processed = preprocess_image(u, 3600, 2200, max_px=3000, enhance=enhance)
-            if processed:
-                floorplan_bytes_list.append(processed)
-
-    deck_buf = bytes_to_buffer(deck_bytes)
-    flur_buf = bytes_to_buffer(flur_bytes)
-    all_visus = visu_bytes_list[:]
+    deck_buf = image_fill_box_no_round(deckbild, 3200, 2100) if deckbild else None
+    visu_list_uploads = uniq_by_content([u for u in (visu_imgs or []) if u])
+    all_visus = visu_list_uploads[:]
 
     managing_director = "Geschäftsführer: Dipl.-Ing. Oral Coskun"
 
@@ -1960,8 +1860,8 @@ def build_pptx() -> Tuple[BytesIO, str]:
     header2(s1, st.session_state.projektart, f"{st.session_state.city}")
 
     rect(s1, CONTENT_X, 1.25, CONTENT_W, 6.00, fill=SOFT, line=LINEC, lw=1)
-    add_image_contain(s1, deck_buf, CONTENT_X + 0.10, 1.35, CONTENT_W - 0.20, 5.80,
-                      placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+    add_picture(s1, deck_buf, CONTENT_X + 0.10, 1.35, CONTENT_W - 0.20, 5.80,
+                placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
     info_w, info_h = 5.20, 1.18
     info_x, info_y = CONTENT_X + 0.25, 5.90
@@ -2043,6 +1943,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     table_w = left_w - 2 * PAD
     table_h = below_h - (table_y - below_y) - PAD - 0.22
 
+    rect(s2, table_x, table_y, table_w, table_h, fill=TILE, line=LINEC, lw=1)
     add_table(
         s2,
         x=table_x + 0.06, y=table_y + 0.06,
@@ -2067,13 +1968,13 @@ def build_pptx() -> Tuple[BytesIO, str]:
     each_h = (inner_rh - img_gap) / 2
 
     rect(s2, inner_rx, inner_ry, inner_rw, each_h, fill=TILE, line=LINEC, lw=1)
-    add_image_contain(s2, deck_buf, inner_rx + 0.06, inner_ry + 0.06, inner_rw - 0.12, each_h - 0.12,
-                      placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+    add_picture(s2, deck_buf, inner_rx + 0.06, inner_ry + 0.06, inner_rw - 0.12, each_h - 0.12,
+                placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
-    v2 = bytes_to_buffer(all_visus[0]) if len(all_visus) >= 1 else None
+    v2 = image_fill_box_no_round(all_visus[0], 3200, 1800) if len(all_visus) >= 1 else None
     rect(s2, inner_rx, inner_ry + each_h + img_gap, inner_rw, each_h, fill=TILE, line=LINEC, lw=1)
-    add_image_contain(s2, v2, inner_rx + 0.06, inner_ry + each_h + img_gap + 0.06, inner_rw - 0.12, each_h - 0.12,
-                      placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+    add_picture(s2, v2, inner_rx + 0.06, inner_ry + each_h + img_gap + 0.06, inner_rw - 0.12, each_h - 0.12,
+                placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
     # Slide 3/4 — Makro / Mikro
     lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
@@ -2098,13 +1999,19 @@ def build_pptx() -> Tuple[BytesIO, str]:
         list_x = CONTENT_X + 0.14
         list_y = 4.62
         list_w = left_w - 0.28
-        list_h = 2.63
+        legend_h = 0.22
+        legend_gap = 0.05
+        list_h = 2.63 - (legend_h + legend_gap)
 
+        rect(slide, list_x, list_y, list_w, list_h, fill=TILE, line=LINEC, lw=1)
         draw_poi_list_vertical(slide, list_x, list_y, list_w, list_h, pois, PALETTE)
+        add_textbox(slide, list_x, list_y + list_h + legend_gap, list_w, legend_h,
+                    "Legende: 1–6 entsprechen der Distanzliste.",
+                    size=8.6, color=GREY, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE, pad=6)
 
         rect(slide, right_x, 1.35, right_w, 5.90, fill=SOFT, line=LINEC, lw=1)
         mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, show_distances=bool(show_distances))
-        add_image_cover(slide, mp, right_x + 0.10, 1.45, right_w - 0.20, 5.70)
+        add_picture(slide, mp, right_x + 0.10, 1.45, right_w - 0.20, 5.70)
 
     s3 = prs.slides.add_slide(prs.slide_layouts[6])
     macro_prompt = (
@@ -2139,15 +2046,16 @@ def build_pptx() -> Tuple[BytesIO, str]:
     )
 
     # Flurkarte
-    if flur_buf:
+    if flurkarte:
         s5 = prs.slides.add_slide(prs.slide_layouts[6])
         header2(s5, "Aktuelle Flurkarte", f"{st.session_state.city} · {st.session_state.street_full}")
         rect(s5, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
+        pic = image_fill_box_no_round(flurkarte, 3600, 2200)
         rect(s5, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
-        add_image_contain(s5, flur_buf, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
+        add_picture(s5, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
 
     # Galleries
-    def gallery_construction(title_txt: str, uploads: List[bytes]):
+    def gallery_construction(title_txt: str, uploads: List):
         if not uploads:
             return
         imgs = [u for u in uploads if u]
@@ -2186,10 +2094,10 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 x = x0 + c * (cell_w + gapg) + shift
                 y = y0 + r * (cell_h + gapg)
                 rect(s, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
-                pic = bytes_to_buffer(batch[i])
-                add_image_contain(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
+                pic = image_fill_box_no_round(batch[i], int(cell_w * 1000), int(cell_h * 1000))
+                add_picture(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
-    def gallery_visuals_hero(title_txt: str, deck: Optional[bytes], uploads: List[bytes]):
+    def gallery_visuals_hero(title_txt: str, deck: Optional[BytesIO], uploads: List):
         vis = []
         if deck:
             vis.append(deck)
@@ -2231,28 +2139,28 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 y = y0b + r * (cell_h + gapb)
                 rect(sN, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
                 inner_pad = 0.04 if (first_batch and i == 0) else 0.06
-                img = bytes_to_buffer(batch[i])
-                add_image_contain(sN, img, x + inner_pad, y + inner_pad, cell_w - (inner_pad * 2), cell_h - (inner_pad * 2))
+                img = image_fill_box_no_round(batch[i], int(cell_w * 1000), int(cell_h * 1000))
+                add_picture(sN, img, x + inner_pad, y + inner_pad, cell_w - (inner_pad * 2), cell_h - (inner_pad * 2))
             first_batch = False
 
-    if bauten_bytes_list:
+    if bauten_imgs:
         construction_title = (st.session_state.get("bautenstand_text") or "").strip()
         if not construction_title:
-            construction_title = "Aktueller Bautenstand"
-        gallery_construction(construction_title, bauten_bytes_list)
+            construction_title = st.session_state.get("gallery_title_choice", "Bilder aktueller Bautenstand")
+        gallery_construction(construction_title, bauten_imgs)
 
-    if deck_bytes or all_visus:
-        gallery_visuals_hero("Visualisierungen", deck_bytes, all_visus)
+    if deck_buf or all_visus:
+        gallery_visuals_hero("Visualisierungen", deck_buf, all_visus)
 
     # Grundrisse
-    if floorplan_bytes_list:
-        for fp in floorplan_bytes_list:
+    if floorplans:
+        for fp in floorplans:
             s = prs.slides.add_slide(prs.slide_layouts[6])
             header2(s, "Grundriss", f"{st.session_state.city} · {st.session_state.street_full}")
             rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
             rect(s, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
-            pic = bytes_to_buffer(fp)
-            add_image_contain(s, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
+            pic = image_fill_box_no_round(fp, 3600, 2200)
+            add_picture(s, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
 
     # Letzte Folie
     org_left_text_de = (
@@ -2300,10 +2208,10 @@ def build_pptx() -> Tuple[BytesIO, str]:
     )
 
     if org_diagram_buf:
-        dimg = bytes_to_buffer(preprocess_image(org_diagram_buf, 3000, 1800, max_px=3000, enhance=enhance))
+        dimg = image_fill_box_no_round(org_diagram_buf, 3000, 1800)
         inner_pad = 0.10
         rect(s_last, right_x + inner_pad, top_y + inner_pad, col_w - 2 * inner_pad, top_h - 2 * inner_pad, fill=TILE, line=LINEC, lw=1)
-        add_image_cover(s_last, dimg, right_x + inner_pad + 0.05, top_y + inner_pad + 0.05, col_w - 2 * inner_pad - 0.10, top_h - 2 * inner_pad - 0.10)
+        add_picture(s_last, dimg, right_x + inner_pad + 0.05, top_y + inner_pad + 0.05, col_w - 2 * inner_pad - 0.10, top_h - 2 * inner_pad - 0.10)
     else:
         add_textbox(s_last, right_x + pad_in, top_y + (top_h / 2) - 0.25, col_w - 2 * pad_in, 0.5,
                     "Organigramm fehlt in /assets/organigramm.*", size=12.0, color=GREY, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
@@ -2323,9 +2231,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
         img_buf = ref_imgs_bufs[i] if i < len(ref_imgs_bufs) else None
         if img_buf:
-            pic = bytes_to_buffer(preprocess_image(img_buf, 2400, 1500, max_px=3000, enhance=enhance))
+            pic = image_fill_box_no_round(img_buf, 2400, 1500)
             pad_img = 0.12
-            add_image_contain(s_last, pic, x + pad_img, y + pad_img, card_w - 2 * pad_img, card_h - 2 * pad_img)
+            add_picture(s_last, pic, x + pad_img, y + pad_img, card_w - 2 * pad_img, card_h - 2 * pad_img)
         else:
             add_textbox(s_last, x + 0.12, y + (card_h / 2) - 0.2, card_w - 0.24, 0.4,
                         "Kein Bild vorhanden.", size=10.5, color=GREY, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
@@ -2379,4 +2287,10 @@ if st.session_state.step == 4:
             unsafe_allow_html=True,
         )
     card_end()
+
+    nav1, nav2 = st.columns([1, 1], gap="large")
+    with nav1:
+        if st.button("← Zurück zu Schritt 3", use_container_width=True):
+            set_step(3)
+
 st.markdown("</div>", unsafe_allow_html=True)
