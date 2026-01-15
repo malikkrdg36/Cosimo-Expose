@@ -1,6 +1,6 @@
-============================================================
-COSIMO LOGIN GATE — SINGLE USER / PRODUCTIVE
-============================================================
+# ============================================================
+# COSIMO LOGIN GATE — SINGLE USER / PRODUCTIVE
+# ============================================================
 import os
 import base64
 import streamlit as st
@@ -148,9 +148,9 @@ st.markdown("</div>", unsafe_allow_html=True)
 st.stop()
 if not st.session_state.cosimo_logged_in:
 cosimo_login()
-============================================================
-app.py — Cosimo Exposé Studio (DEUTSCH) + PPTX Generator (GOOGLE-ONLY)
-============================================================
+# ============================================================
+# app.py — Cosimo Exposé Studio (DEUTSCH) + PPTX Generator (GOOGLE-ONLY)
+# ============================================================
 import re
 import math
 import requests
@@ -171,9 +171,9 @@ from pptx.oxml.ns import qn
 
 from openai import OpenAI
 
-============================================================
-✅ LOCALHOST UI — CLEAN (nur Deutsch)
-============================================================
+# ============================================================
+# ✅ LOCALHOST UI — CLEAN (nur Deutsch)
+# ============================================================
 UI_BG = "#F6F7F9"
 UI_CARD = "#FFFFFF"
 UI_CARD_2 = "#FBFBFD"
@@ -313,9 +313,9 @@ unsafe_allow_html=True,
 )
 NBSP = "\u00A0"
 
-============================================================
-ENV / API (Streamlit Secrets FIRST)
-============================================================
+# ============================================================
+# ENV / API (Streamlit Secrets FIRST)
+# ============================================================
 def get_secret(name: str) -> str:
 v = ""
 try:
@@ -342,9 +342,9 @@ MAPBOX_KEY = (os.getenv("MAPBOX_API_KEY") or "").strip()
 
 client = OpenAI(api_key=OPENAI_KEY)
 
-============================================================
-✅ PPTX COLORS
-============================================================
+# ============================================================
+# ✅ PPTX COLORS
+# ============================================================
 ACC_RED = RGBColor(224, 5, 24) # #E00518 (Linie)
 TABLE_GREY = RGBColor(158, 157, 158) # #9e9d9e (Tabellenkopf)
 BG_LIGHT = RGBColor(245, 245, 245)
@@ -366,13 +366,13 @@ PALETTE = {
 "TEXT_DARK": TEXT_DARK,
 }
 
-============================================================
-ASSETS
-============================================================
+# ============================================================
+# ASSETS
+# ============================================================
 ASSETS_DIR = os.path.join(os.path.dirname(file), "assets") if "file" in globals() else "assets"
-============================================================
-Helpers: formatting
-============================================================
+# ============================================================
+# Helpers: formatting
+# ============================================================
 def num_de(v: float, decimals=0, suffix="") -> str:
 fmt = f"{v:,.{decimals}f}"
 fmt = fmt.replace(",", "X").replace(".", ",").replace("X", ".")
@@ -406,9 +406,9 @@ if len(s) <= max_len:
 return s
 return s[: max(0, max_len - 1)].rstrip() + "…"
 
-============================================================
-IMAGE HELPERS
-============================================================
+# ============================================================
+# IMAGE HELPERS
+# ============================================================
 def _remove_white_bg(img: PILImage.Image, threshold=245) -> PILImage.Image:
 img = img.convert("RGBA")
 px = img.getdata()
@@ -499,9 +499,9 @@ if found:
 out.append(found)
 return out
 
-============================================================
-AI TEXT (Deutsch)
-============================================================
+# ============================================================
+# AI TEXT (Deutsch)
+# ============================================================
 def ai_text(prompt: str) -> str:
 sys = (
 "Du bist ein sachlicher Immobilienanalyst für Banken/Investoren. "
@@ -523,21 +523,21 @@ if max_chars and len(t0) > max_chars:
 t0 = t0[:max_chars].rstrip()
 return t0
 
-============================================================
-CALCULATIONS
-============================================================
+# ============================================================
+# CALCULATIONS
+# ============================================================
 def safe_div(a: float, b: float) -> float:
 return 0.0 if not b else float(a) / float(b)
-============================================================
+# ============================================================
 ADDRESS HELPERS (Hausnummer ist in "street_full" enthalten)
-============================================================
+# ============================================================
 def full_address_for_maps(street_full: str, city: str) -> str:
 street_full = (street_full or "").strip()
 city = (city or "").strip()
 return f"{street_full}, {city}".strip().strip(",")
-============================================================
-GOOGLE MAPS HELPERS (Deutsch)
-============================================================
+# ============================================================
+# GOOGLE MAPS HELPERS (Deutsch)
+# ============================================================
 def gmaps_get(url, params, timeout=25):
 r = requests.get(url, params=params, timeout=timeout)
 if r.status_code != 200:
@@ -821,9 +821,9 @@ msg = "Mapbox: 400 (Parameter/Size/Zoom)"
 else:
 msg = f"Karte aktuell nicht verfügbar. ({msg})"
 return _make_map_placeholder_png(msg, w=1280, h=720)
-============================================================
-PPTX PRIMITIVES
-============================================================
+# ============================================================
+# PPTX PRIMITIVES
+# ============================================================
 def _estimate_lines(text: str, chars_per_line: int) -> int:
 if not text:
 return 1
@@ -979,9 +979,9 @@ dx=0.02, dy=0.02, bold=False, align=PP_ALIGN.LEFT
 ):
 add_textbox(slide, x + dx, y + dy, w, h, text, size=size, bold=bold, color=shadow, align=align, v_anchor=MSO_ANCHOR.TOP)
 add_textbox(slide, x, y, w, h, text, size=size, bold=bold, color=main, align=align, v_anchor=MSO_ANCHOR.TOP)
-============================================================
-PPTX TABLE BORDER
-============================================================
+# ============================================================
+# PPTX TABLE BORDER
+# ============================================================
 def _set_cell_border(cell, color="C8C8C8", width="12700"):
 tc = cell._tc
 tcPr = tc.get_or_add_tcPr()
@@ -1053,9 +1053,9 @@ for r in range(n_rows):
         cell.fill.fore_color.rgb = header_fill if r == 0 else (zebra_a if (r % 2 == 0) else zebra_b)
         _set_cell_border(cell, color=border_hex, width="12700")
 return tbl
-============================================================
-PPTX — DISTANCE LIST
-============================================================
+# ============================================================
+# PPTX — DISTANCE LIST
+# ============================================================
 def draw_poi_list_vertical(slide, x, y, w, h, pois: List[Dict], palette):
 LINEC = palette["LINE"]
 TILE = palette["TILE"]
@@ -1107,18 +1107,18 @@ for i, p in enumerate(items, start=1):
                              d, start_size=8.8, min_size=6.8, color=TEXT, bold=False, align=PP_ALIGN.RIGHT)
     add_text_autofit_compact(slide, inner_x + bar_w + 0.03, cy + top_h, inner_w - bar_w - 0.06, bot_h,
                              label, start_size=7.9, min_size=6.5, color=GREY, bold=False, align=PP_ALIGN.LEFT)
-============================================================
-UI: small logo
-============================================================
+# ============================================================
+# UI: small logo
+# ============================================================
 def get_logo_path_ui() -> Optional[str]:
 for ext in ("png", "jpg", "jpeg"):
 p = os.path.join(ASSETS_DIR, f"logo.{ext}")
 if os.path.exists(p):
 return p
 return None
-============================================================
-Step navigation
-============================================================
+# ============================================================
+# Step navigation
+# ============================================================
 if "step" not in st.session_state:
 st.session_state.step = 1
 def set_step(n: int):
@@ -1140,9 +1140,9 @@ cls = "step-chip active" if i == active else "step-chip"
 chips.append(f"<span class='{cls}'>Schritt {i} · {step_label(i)}</span>")
 st.markdown("<div class='cos-stepper'>" + "".join(chips) + "</div>", unsafe_allow_html=True)
 
-============================================================
-Fixed company data
-============================================================
+# ============================================================
+# Fixed company data
+# ============================================================
 company_name = "Cosimo Investment Group GmbH"
 company_street = "Stapeltor 8"
 company_zip_city = "47051 Duisburg"
@@ -1150,9 +1150,9 @@ company_phone = "T +49 203 92960-0"
 company_web = "www.cosimo-group.de"
 company_email = "info@cosimo-group.de"
 company_register = "Amtsgericht Duisburg · HRB 7035"
-============================================================
-Header shell
-============================================================
+# ============================================================
+# Header shell
+# ============================================================
 logo_path_ui = get_logo_path_ui()
 st.markdown('<div class="cos-shell">', unsafe_allow_html=True)
 hL, hR = st.columns([1.55, 0.45], gap="large")
@@ -1190,9 +1190,9 @@ set_step(4)
 
 st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
 
-============================================================
-Session init helper
-============================================================
+# ============================================================
+# Session init helper
+# ============================================================
 def ss_init(key, value):
 if key not in st.session_state:
 st.session_state[key] = value
@@ -1205,10 +1205,10 @@ st.markdown(f"<div class='cos-card-desc'>{desc}</div>", unsafe_allow_html=True)
 def card_end():
 st.markdown("</div>", unsafe_allow_html=True)
 
-============================================================
-Step 1 — Adresse & Basis + Karten-Zoom + Marker-Schalter
-(Hausnummerfeld entfernt -> Straße inkl. Hausnummer)
-============================================================
+# ============================================================
+# Step 1 — Adresse & Basis + Karten-Zoom + Marker-Schalter
+# (Hausnummerfeld entfernt -> Straße inkl. Hausnummer)
+# ============================================================
 ss_init("expose_type", "Bank")
 ss_init("street_full", "Babelsberger Straße 30/32")
 ss_init("city", "Potsdam")
@@ -1276,10 +1276,10 @@ nav1, nav2 = st.columns([1, 1], gap="large")
 with nav2:
     if st.button("Weiter zu Schritt 2 →", use_container_width=True):
         set_step(2)
-============================================================
-Step 2 — Tabelle / Eckdaten (Kürzel) + BGF o.i./u.i. + GRZ/GFZ + Preview + freie Fußnote
-(Nur pro Einheit & pro m² – kein Kaufpreis)
-============================================================
+# ============================================================
+# Step 2 — Tabelle / Eckdaten (Kürzel) + BGF o.i./u.i. + GRZ/GFZ + Preview + freie Fußnote
+# (Nur pro Einheit & pro m² – kein Kaufpreis)
+# ============================================================
 ss_init("site_area_m2", 0.0) # Grundstücksfläche
 ss_init("site_coverage_m2", 0.0) # Grundfläche (überbaute Fläche)
 ss_init("gross_floor_area_m2", 0.0) # Geschossfläche (für GFZ)
@@ -1560,9 +1560,9 @@ with nav1:
 with nav2:
     if st.button("Weiter zu Schritt 3 →", use_container_width=True):
         set_step(3)
-============================================================
-Step 3 — Uploads + Titel-Auswahl
-============================================================
+# ============================================================
+# Step 3 — Uploads + Titel-Auswahl
+# ============================================================
 def uniq_by_content(upload_list):
 seen = set()
 out = []
@@ -1658,9 +1658,9 @@ with nav1:
 with nav2:
     if st.button("Weiter zu Schritt 4 →", use_container_width=True):
         set_step(4)
-============================================================
-PPTX BUILD — HELPERS
-============================================================
+# ============================================================
+# PPTX BUILD — HELPERS
+# ============================================================
 def build_company_lines_for_businesscard(managing_director: str) -> List[str]:
 lines = []
 if company_name:
@@ -2194,9 +2194,9 @@ prs.save(out)
 out.seek(0)
 fname = f"Expose_{sanitize_filename(st.session_state.street_full)}.pptx"
 return out, fname
-============================================================
-Step 4 — Export
-============================================================
+# ============================================================
+# Step 4 — Export
+# ============================================================
 if st.session_state.step == 4:
 card_start("4) Export", "Erstellt die PowerPoint und bietet sie direkt als Download an.")
 cL, cR = st.columns([1.2, 1.0], gap="large")
