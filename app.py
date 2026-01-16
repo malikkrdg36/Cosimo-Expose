@@ -1,9 +1,3 @@
- (cd "$(git rev-parse --show-toplevel)" && git apply --3way <<'EOF' 
-diff --git a/app.py b/app.py
-index 9047f428c1bf6d39b36a31ca0042ad92894b6016..ef6102b69811cf902aa385720e9094bd011127e8 100644
---- a/app.py
-+++ b/app.py
-@@ -1,4470 +1,2298 @@
 -============================================================
 -COSIMO LOGIN GATE — SINGLE USER / PRODUCTIVE
 -============================================================
