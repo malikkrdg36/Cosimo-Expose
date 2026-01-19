@@ -2296,6 +2296,3 @@ if st.session_state.step == 4:
             set_step(3)
 
 st.markdown("</div>", unsafe_allow_html=True)
- 
-EOF
-)
