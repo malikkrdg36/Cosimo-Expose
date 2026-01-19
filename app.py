@@ -140,7 +140,7 @@ def cosimo_login():
             st.rerun()
         else:
             st.session_state.cosimo_failed += 1
-           st.error("Falsche ID oder Passwort")
+            st.error("Falsche ID oder Passwort")
             if st.session_state.cosimo_failed >= 5:
                 st.session_state.cosimo_lock_until = time.time() + 60
                 st.session_state.cosimo_failed = 0
