@@ -827,7 +827,7 @@ def overlay_markers_on_static_map(
 def try_build_map_with_fallback(lat: float, lng: float, zoom: int, pois: List[Dict], show_distances: bool) -> BytesIO:
     try:
        base = gmaps_static_image(center=f"{lat},{lng}", zoom=zoom, maptype="hybrid")
-    return overlay_markers_on_static_map(
+       return overlay_markers_on_static_map(
             base, lat, lng, zoom, pois,
             show_poi_badges=bool(show_distances),
             project_color=(224, 5, 24, 255),
