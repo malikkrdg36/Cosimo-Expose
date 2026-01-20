@@ -1715,7 +1715,6 @@ def build_company_about_text_extra(managing_director: str) -> str:
         "Register": company_register,
         "Geschäftsführer": managing_director,
         "Website": company_web,
-        "Expos-Typ": expose_type,
     }
     prompt = (
         "Schreibe einen kurzen, bankfähigen Zusatzabsatz (max. 70-90 Woerter) "
