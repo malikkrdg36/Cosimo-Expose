@@ -3475,8 +3475,16 @@ def build_pptx() -> Tuple[BytesIO, str]:
     draw_brand_exclamation(s_contact, W - 0.60, 0.60, 0.60, 0.18)
     draw_organigram(s_contact, GRID_MARGIN, H - 1.02, 2.10, 0.60)
 
-def build_pptx() -> Tuple[BytesIO, str]:
-    # ... dein kompletter PPTX Build Code ...
+    # =========================================================
+    # Save PPTX + Return
+    # =========================================================
+    out = BytesIO()
+    prs.save(out)
+    out.seek(0)
+
+    fname = f"Expose_{sanitize_filename(st.session_state.street_full)}.pptx"
+    return out, fname
+
 
     # =========================================================
     # Save PPTX + Return
