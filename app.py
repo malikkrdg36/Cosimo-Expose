@@ -2414,7 +2414,7 @@ if st.session_state.step == 3:
 
 
 # ============================================================
-# PPTX BUILD (Teil 1)
+# PPTX BUILD (Teil 1 + Teil 7D integriert)
 # ============================================================
 def build_pptx() -> Tuple[BytesIO, str]:
     prs = Presentation()
@@ -2626,58 +2626,60 @@ def build_pptx() -> Tuple[BytesIO, str]:
             )
             cur_x += chip_w + gap
 
-def draw_cards_grid(slide, cards_data, x, y, w, h, cols: int = 3):
-    gap = THEME["spacing"]["md"]
-    cols = max(2, min(cols, 3))
-    rows = max(1, math.ceil(len(cards_data or []) / cols))
+    # ✅ FIX 1: draw_cards_grid ist INNERHALB build_pptx (hat Zugriff auf THEME + card)
+    def draw_cards_grid(slide, cards_data, x, y, w, h, cols: int = 3):
+        gap = THEME["spacing"]["md"]
+        cols = max(2, min(cols, 3))
+        rows = max(1, math.ceil(len(cards_data or []) / cols))
 
-    cell_w = (w - gap * (cols - 1)) / cols
-    cell_h = (h - gap * (rows - 1)) / rows
+        cell_w = (w - gap * (cols - 1)) / cols
+        cell_h = (h - gap * (rows - 1)) / rows
 
-    for i, item in enumerate(cards_data or []):
-        if not item:
-            title, body = "", "—"
-        elif isinstance(item, (list, tuple)) and len(item) >= 2:
-            title = "" if item[0] is None else str(item[0])
-            body = "" if item[1] is None else str(item[1])
-        else:
-            title, body = str(item), "—"
+        for i, item in enumerate(cards_data or []):
+            if not item:
+                title, body = "", "—"
+            elif isinstance(item, (list, tuple)) and len(item) >= 2:
+                title = "" if item[0] is None else str(item[0])
+                body = "" if item[1] is None else str(item[1])
+            else:
+                title, body = str(item), "—"
 
-        r = i // cols
-        c = i % cols
-        cx = x + c * (cell_w + gap)
-        cy = y + r * (cell_h + gap)
+            r = i // cols
+            c = i % cols
+            cx = x + c * (cell_w + gap)
+            cy = y + r * (cell_h + gap)
 
-        card(slide, cx, cy, cell_w, cell_h)
+            card(slide, cx, cy, cell_w, cell_h)
 
-        add_textbox(
-            slide,
-            cx + 0.18,
-            cy + 0.16,
-            cell_w - 0.36,
-            0.34,
-            title,
-            size=10.2,
-            bold=True,
-            color=THEME["colors"]["charcoal"],
-            font_name=THEME["font"],
-        )
+            add_textbox(
+                slide,
+                cx + 0.18,
+                cy + 0.16,
+                cell_w - 0.36,
+                0.34,
+                title,
+                size=10.2,
+                bold=True,
+                color=THEME["colors"]["charcoal"],
+                font_name=THEME["font"],
+            )
 
-        add_text_autofit(
-            slide,
-            cx + 0.18,
-            cy + 0.54,
-            cell_w - 0.36,
-            cell_h - 0.72,
-            body,
-            start_size=9.2,
-            min_size=7.2,
-            color=THEME["colors"]["muted"],
-            align=PP_ALIGN.LEFT,
-            v_anchor=MSO_ANCHOR.MIDDLE,
-            font_name=THEME["font"],
-        )
+            add_text_autofit(
+                slide,
+                cx + 0.18,
+                cy + 0.54,
+                cell_w - 0.36,
+                cell_h - 0.72,
+                body,
+                start_size=9.2,
+                min_size=7.2,
+                color=THEME["colors"]["muted"],
+                align=PP_ALIGN.LEFT,
+                v_anchor=MSO_ANCHOR.MIDDLE,
+                font_name=THEME["font"],
+            )
 
+    # ✅ FIX 2: draw_distance_list ist NICHT in draw_cards_grid verschachtelt
     def draw_distance_list(slide, items: List[Dict], x: float, y: float, w: float, h: float):
         items = (items or [])[:6]
         if not items:
@@ -2711,7 +2713,11 @@ def draw_cards_grid(slide, cards_data, x, y, w, h, cols: int = 3):
 
             card(slide, cx, cy, cell_w, cell_h, fill=THEME["colors"]["surface"], line=THEME["colors"]["line"], lw=0.8)
 
-            badge = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(cx + 0.16), Inches(cy + 0.16), Inches(0.28), Inches(0.28))
+            badge = slide.shapes.add_shape(
+                MSO_SHAPE.OVAL,
+                Inches(cx + 0.16), Inches(cy + 0.16),
+                Inches(0.28), Inches(0.28)
+            )
             badge.fill.solid()
             badge.fill.fore_color.rgb = THEME["colors"]["surface"]
             badge.line.color.rgb = THEME["colors"]["red"]
@@ -3166,15 +3172,8 @@ def draw_cards_grid(slide, cards_data, x, y, w, h, cols: int = 3):
         draw_organigram(s_flur, GRID_MARGIN, H - 1.02, 2.10, 0.60)
         page_no += 1
 
-    # (Galleries + Unternehmen + Kontakt + Save + Return kommt in TEIL 7D/7D)
-    # Wir geben hier nichts zurück – TEIL 7D ergänzt den Rest innerhalb build_pptx().
-# ============================================================
-# TEIL 7D/7D — PPTX BUILD (Rest: Galleries + Unternehmen + Highlights + Kontakt + Save/Return)
-#           + Step 4 Export + Closing </div>
-# ============================================================
-
     # =========================================================
-    # Galleries
+    # Galleries (Teil 7D integriert)
     # =========================================================
     def gallery_construction(title_txt: str, uploads: List, start_index: int) -> int:
         if not uploads:
@@ -3211,7 +3210,6 @@ def draw_cards_grid(slide, cards_data, x, y, w, h, cols: int = 3):
                 r = i // colsN
                 c = i % colsN
 
-                # zentriere letzte Reihe bei ungerader Menge
                 if r == rowsN - 1:
                     last_row_count = n - (colsN * (rowsN - 1))
                     shift = (((colsN - last_row_count) * (cell_w + gapg)) / 2.0) if last_row_count < colsN else 0.0
@@ -3287,7 +3285,6 @@ def draw_cards_grid(slide, cards_data, x, y, w, h, cols: int = 3):
 
         return page
 
-    # slide index ab aktueller page_no (kommt aus TEIL 7C)
     slide_index = int(page_no)
 
     if bauten_imgs:
