@@ -2634,7 +2634,15 @@ def draw_cards_grid(slide, cards_data, x, y, w, h, cols: int = 3):
     cell_w = (w - gap * (cols - 1)) / cols
     cell_h = (h - gap * (rows - 1)) / rows
 
-    for i, (title, body) in enumerate(cards_data):
+for i, item in enumerate(cards_data or []):
+    if not item:
+        title, body = "", "—"
+    elif isinstance(item, (list, tuple)) and len(item) >= 2:
+        title = "" if item[0] is None else str(item[0])
+        body  = "" if item[1] is None else str(item[1])
+    else:
+        title, body = str(item), "—"
+
         r = i // cols
         c = i % cols
 
