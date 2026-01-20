@@ -3500,10 +3500,7 @@ for i, item in enumerate(cards_data or []):
 
     fname = f"Expose_{sanitize_filename(st.session_state.street_full)}.pptx"
     return out, fname
-
-
-
-
+    
 # ============================================================
 # Step 4 - Export
 # ============================================================
