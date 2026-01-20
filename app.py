@@ -287,13 +287,12 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-
 # ============================================================
-# API KEYS
+# API KEYS (Streamlit Secrets zuerst, dann ENV Fallback)
 # ============================================================
-OPENAI_KEY = os.getenv("OPENAI_API_KEY", "").strip()
-GMAPS_KEY = os.getenv("GMAPS_KEY", "").strip()
-MAPBOX_KEY = os.getenv("MAPBOX_KEY", "").strip()
+OPENAI_API_KEY = (st.secrets.get("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip()
+GOOGLE_MAPS_API_KEY = (st.secrets.get("GOOGLE_MAPS_API_KEY") or os.getenv("GOOGLE_MAPS_API_KEY") or "").strip()
+MAPBOX_API_KEY = (st.secrets.get("MAPBOX_API_KEY") or os.getenv("MAPBOX_API_KEY") or "").strip()
 
 
 # ============================================================
