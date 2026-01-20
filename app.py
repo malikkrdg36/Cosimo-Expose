@@ -2629,39 +2629,27 @@ def build_pptx() -> Tuple[BytesIO, str]:
 def draw_cards_grid(slide, cards_data, x, y, w, h, cols: int = 3):
     gap = THEME["spacing"]["md"]
     cols = max(2, min(cols, 3))
-    rows = max(1, math.ceil(len(cards_data) / cols))
+    rows = max(1, math.ceil(len(cards_data or []) / cols))
 
     cell_w = (w - gap * (cols - 1)) / cols
     cell_h = (h - gap * (rows - 1)) / rows
 
-for i, item in enumerate(cards_data or []):
-    if not item:
-        title, body = "", "—"
-    elif isinstance(item, (list, tuple)) and len(item) >= 2:
-        title = "" if item[0] is None else str(item[0])
-        body  = "" if item[1] is None else str(item[1])
-    else:
-        title, body = str(item), "—"
+    for i, item in enumerate(cards_data or []):
+        if not item:
+            title, body = "", "—"
+        elif isinstance(item, (list, tuple)) and len(item) >= 2:
+            title = "" if item[0] is None else str(item[0])
+            body = "" if item[1] is None else str(item[1])
+        else:
+            title, body = str(item), "—"
 
         r = i // cols
         c = i % cols
-
         cx = x + c * (cell_w + gap)
         cy = y + r * (cell_h + gap)
 
-        # Card
-        rect(
-            slide,
-            cx,
-            cy,
-            cell_w,
-            cell_h,
-            fill=THEME["colors"]["surface"],
-            line=THEME["colors"]["line"],
-            lw=1,
-        )
+        card(slide, cx, cy, cell_w, cell_h)
 
-        # Titel
         add_textbox(
             slide,
             cx + 0.18,
@@ -2675,7 +2663,6 @@ for i, item in enumerate(cards_data or []):
             font_name=THEME["font"],
         )
 
-        # Text
         add_text_autofit(
             slide,
             cx + 0.18,
