@@ -2626,7 +2626,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
             )
             cur_x += chip_w + gap
 
-    def draw_cards_grid(slide, cards_data, x, y, w, h, cols: int = 3):
+def draw_cards_grid(slide, cards_data, x, y, w, h, cols: int = 3):
     gap = THEME["spacing"]["md"]
     cols = max(2, min(cols, 3))
     rows = max(1, math.ceil(len(cards_data) / cols))
@@ -2682,7 +2682,6 @@ def build_pptx() -> Tuple[BytesIO, str]:
             v_anchor=MSO_ANCHOR.MIDDLE,
             font_name=THEME["font"],
         )
-
 
     def draw_distance_list(slide, items: List[Dict], x: float, y: float, w: float, h: float):
         items = (items or [])[:6]
