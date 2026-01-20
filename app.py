@@ -411,9 +411,11 @@ def area(v: float, decimals: int = 0) -> str:
 
 def sanitize_filename(s: str) -> str:
     s = (s or "").strip()
-    s = re.sub(r"[^\w- ]+", "", s, flags=re.U)
+    # '-' ans Ende (oder escapen), damit es nicht als Range interpretiert wird
+    s = re.sub(r"[^\w \-]+", "", s, flags=re.U)
     s = re.sub(r"\s+", "_", s)
     return s or "Expose"
+
 # ============================================================
 # HELPER: TEXT & FORMAT
 # ============================================================
