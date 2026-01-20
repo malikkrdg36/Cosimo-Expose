@@ -2626,6 +2626,64 @@ def build_pptx() -> Tuple[BytesIO, str]:
             )
             cur_x += chip_w + gap
 
+    def draw_cards_grid(slide, cards_data, x, y, w, h, cols: int = 3):
+    gap = THEME["spacing"]["md"]
+    cols = max(2, min(cols, 3))
+    rows = max(1, math.ceil(len(cards_data) / cols))
+
+    cell_w = (w - gap * (cols - 1)) / cols
+    cell_h = (h - gap * (rows - 1)) / rows
+
+    for i, (title, body) in enumerate(cards_data):
+        r = i // cols
+        c = i % cols
+
+        cx = x + c * (cell_w + gap)
+        cy = y + r * (cell_h + gap)
+
+        # Card
+        rect(
+            slide,
+            cx,
+            cy,
+            cell_w,
+            cell_h,
+            fill=THEME["colors"]["surface"],
+            line=THEME["colors"]["line"],
+            lw=1,
+        )
+
+        # Titel
+        add_textbox(
+            slide,
+            cx + 0.18,
+            cy + 0.16,
+            cell_w - 0.36,
+            0.34,
+            title,
+            size=10.2,
+            bold=True,
+            color=THEME["colors"]["charcoal"],
+            font_name=THEME["font"],
+        )
+
+        # Text
+        add_text_autofit(
+            slide,
+            cx + 0.18,
+            cy + 0.54,
+            cell_w - 0.36,
+            cell_h - 0.72,
+            body,
+            start_size=9.2,
+            min_size=7.2,
+            color=THEME["colors"]["muted"],
+            align=PP_ALIGN.LEFT,
+            v_anchor=MSO_ANCHOR.MIDDLE,
+            font_name=THEME["font"],
+        )
+
+
     def draw_distance_list(slide, items: List[Dict], x: float, y: float, w: float, h: float):
         items = (items or [])[:6]
         if not items:
