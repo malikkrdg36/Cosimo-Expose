@@ -294,11 +294,15 @@ OPENAI_API_KEY = (st.secrets.get("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY"
 GOOGLE_MAPS_API_KEY = (st.secrets.get("GOOGLE_MAPS_API_KEY") or os.getenv("GOOGLE_MAPS_API_KEY") or "").strip()
 MAPBOX_API_KEY = (st.secrets.get("MAPBOX_API_KEY") or os.getenv("MAPBOX_API_KEY") or "").strip()
 
+# Aliase: damit der restliche Code (GMAPS_KEY / MAPBOX_KEY) sauber läuft
+OPENAI_KEY = OPENAI_API_KEY
+GMAPS_KEY = GOOGLE_MAPS_API_KEY
+MAPBOX_KEY = MAPBOX_API_KEY
 
 # ============================================================
 # API CLIENT
 # ============================================================
-client = OpenAI(api_key=OPENAI_KEY)
+client = OpenAI(api_key=OPENAI_API_KEY)
 
 
 # ============================================================
