@@ -368,7 +368,7 @@ def dist_fmt(meters: Optional[float]) -> str:
 
 def sanitize_filename(s: str) -> str:
     s = (s or "").strip()
-    s = re.sub(r"[^\w- ]+", "", s, flags=re.U)
+    s = re.sub(r"[^\w\- ]+", "", s, flags=re.U)
     s = re.sub(r"\s+", "_", s).strip("_")
     return s or "Expose"
 
