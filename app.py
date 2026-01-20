@@ -1238,7 +1238,7 @@ ss_init("macro_show_markers", True)
 ss_init("micro_show_markers", True)
 
 if st.session_state.step == 1:
-     card_start("Adresse & Basis", "Zentrale Projektdaten für die Titelseiten und Karten.")
+    card_start("Adresse & Basis", "Zentrale Projektdaten für die Titelseiten und Karten.")
     a1, a3, a4 = st.columns([1.55, 1.0, 1.0], gap="large")
     with a1:
         st.session_state.street_full = st.text_input("Straße inkl. Hausnummer", value=st.session_state.street_full)
