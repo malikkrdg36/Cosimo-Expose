@@ -1,11 +1,47 @@
 # ============================================================
-# COSIMO LOGIN GATE - SINGLE USER / PRODUCTIVE
+# COSIMO EXPOSE STUDIO - APP.PY (DE) + LOGIN GATE + PPTX EXPORT
 # ============================================================
-import os
-import base64
-import time
-import streamlit as st
 
+import os
+import re
+import math
+import time
+import base64
+import requests
+
+from io import BytesIO
+from typing import List, Dict, Tuple, Optional
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+import streamlit as st
+from PIL import Image as PILImage
+from PIL import ImageDraw, ImageFont, ImageEnhance, ImageFilter
+
+from pptx import Presentation
+from pptx.util import Inches, Pt
+from pptx.dml.color import RGBColor
+from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
+from pptx.enum.shapes import MSO_SHAPE
+from pptx.oxml.xmlchemy import OxmlElement
+from pptx.oxml.ns import qn
+
+from openai import OpenAI
+
+
+# -------------------------------
+# Streamlit Page Config (NUR EINMAL!)
+# -------------------------------
+st.set_page_config(
+    page_title="Cosimo Exposé Studio",
+    page_icon="🟥",
+    layout="wide",
+    initial_sidebar_state="collapsed",
+)
+
+# -------------------------------
+# Login Gate - Single User
+# -------------------------------
 LOGIN_USER = "cosimo"
 LOGIN_PASS = "cs"
 
@@ -17,19 +53,23 @@ if "cosimo_lock_until" not in st.session_state:
     st.session_state.cosimo_lock_until = 0.0
 
 
+def _assets_dir() -> str:
+    return os.path.join(os.path.dirname(__file__), "assets") if "__file__" in globals() else "assets"
+
+
 def cosimo_login():
-    st.set_page_config(
-        page_title="Cosimo Exposé Studio - Login",
-        page_icon="🟥",
-        layout="centered",
-        initial_sidebar_state="collapsed",
+    # Sidebar aus
+    st.markdown(
+        """
+        <style>
+        section[data-testid="stSidebar"] {display:none !important;}
+        div[data-testid="collapsedControl"] {display:none !important;}
+        </style>
+        """,
+        unsafe_allow_html=True,
     )
 
-    assets_dir = (
-        os.path.join(os.path.dirname(__file__), "assets")
-        if "__file__" in globals()
-        else "assets"
-    )
+    assets_dir = _assets_dir()
 
     login_logo_path = None
     for ext in ("png", "jpg", "jpeg"):
@@ -41,14 +81,11 @@ def cosimo_login():
     st.markdown(
         """
         <style>
-        section[data-testid="stSidebar"] {display:none !important;}
-        div[data-testid="collapsedControl"] {display:none !important;}
-
         .stApp{ background: #EFF1F4; }
 
         .login-card{
             max-width:460px;
-            margin:100px auto;
+            margin:90px auto;
             padding:34px 32px 30px 32px;
             border-radius:20px;
             background: #FFFFFF;
@@ -107,8 +144,8 @@ def cosimo_login():
     )
 
     now = time.time()
-    if now < st.session_state.cosimo_lock_until:
-        wait = int(st.session_state.cosimo_lock_until - now)
+    if now < float(st.session_state.cosimo_lock_until or 0.0):
+        wait = int(float(st.session_state.cosimo_lock_until) - now)
         st.error(f"Zu viele Fehlversuche - bitte {wait} Sekunden warten.")
         st.stop()
 
@@ -144,9 +181,9 @@ def cosimo_login():
             st.session_state.cosimo_lock_until = 0.0
             st.rerun()
         else:
-            st.session_state.cosimo_failed += 1
+            st.session_state.cosimo_failed = int(st.session_state.cosimo_failed or 0) + 1
             st.error("Falsche ID oder Passwort")
-            if st.session_state.cosimo_failed >= 5:
+            if int(st.session_state.cosimo_failed) >= 5:
                 st.session_state.cosimo_lock_until = time.time() + 60
                 st.session_state.cosimo_failed = 0
                 st.error("60 Sekunden gesperrt")
@@ -158,155 +195,122 @@ def cosimo_login():
 if not st.session_state.cosimo_logged_in:
     cosimo_login()
 # ============================================================
-# app.py - Cosimo Exposé Studio (DEUTSCH) + PPTX Generator
-# ============================================================
-import re
-import math
-import requests
-from io import BytesIO
-from typing import List, Dict, Tuple, Optional
-from datetime import datetime
-from zoneinfo import ZoneInfo
-
-from PIL import Image as PILImage
-from PIL import ImageDraw, ImageFont, ImageEnhance, ImageFilter
-
-from pptx import Presentation
-from pptx.util import Inches, Pt
-from pptx.dml.color import RGBColor
-from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-from pptx.enum.shapes import MSO_SHAPE
-from pptx.oxml.xmlchemy import OxmlElement
-from pptx.oxml.ns import qn
-
-from openai import OpenAI
-
-
-# ============================================================
 # LOCALHOST UI - CLEAN (nur Deutsch)
 # ============================================================
+
 UI_BG = "#F6F7F9"
 UI_CARD = "#FFFFFF"
-UI_CARD_2 = "#FBFBFD"
 UI_LINE = "rgba(0,0,0,0.06)"
 UI_TEXT = "#121212"
 UI_MUTED = "rgba(0,0,0,0.55)"
 UI_ACC = "#E00518"
-UI_HEAD = "#EEF0F4"  # Titelbereich 1 Nummer dunkler
+UI_HEAD = "#EEF0F4"
 
 st.markdown(
     f"""
-    <style>
-    section[data-testid="stSidebar"] {{display:none !important;}}
-    div[data-testid="collapsedControl"] {{display:none !important;}}
+<style>
+section[data-testid="stSidebar"] {{display:none !important;}}
+div[data-testid="collapsedControl"] {{display:none !important;}}
 
-    html, body, [class*="css"] {{
-        font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial !important;
-    }}
+html, body, [class*="css"] {{
+    font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Helvetica, Arial !important;
+}}
+.stApp {{ background:{UI_BG}; }}
 
-    .stApp {{
-        background:{UI_BG};
-    }}
+.cos-shell {{
+    max-width:1080px;
+    margin:0 auto;
+    padding:30px 10px 80px 10px;
+}}
 
-    .cos-shell {{
-        max-width:1080px;
-        margin:0 auto;
-        padding:30px 10px 80px 10px;
-    }}
+.cos-header {{
+    display:flex;
+    align-items:center;
+    gap:18px;
+}}
+.cos-title {{
+    font-size:24px;
+    font-weight:900;
+    color:{UI_TEXT};
+}}
+.cos-sub {{
+    font-size:13px;
+    color:{UI_MUTED};
+    margin-top:2px;
+}}
 
-    .cos-header {{
-        display:flex;
-        align-items:center;
-        gap:18px;
-    }}
-    .cos-title {{
-        font-size:24px;
-        font-weight:900;
-        color:{UI_TEXT};
-    }}
-    .cos-sub {{
-        font-size:13px;
-        color:{UI_MUTED};
-        margin-top:2px;
-    }}
-
-    .cos-card {{
-        background:{UI_CARD};
-        border-radius:14px;
-        padding:18px 20px 18px 20px;
-        border:1px solid rgba(0,0,0,0.06);
-        box-shadow:0 8px 30px rgba(0,0,0,0.05);
-        margin-bottom:18px;
-    }}
-    .cos-card-title {{
-        font-size:15px;
-        font-weight:800;
-        margin-bottom:8px;
-        color:{UI_TEXT};
-    }}
-    .cos-card-desc {{
-        font-size:12px;
-        color:{UI_MUTED};
-        margin-bottom:14px;
-    }}
-    .cos-divider {{
-        height:1px;
-        background:{UI_LINE};
-        margin:18px 0 22px 0;
-    }}
-    .small-muted {{
-        font-size:12px;
-        color:{UI_MUTED};
-    }}
-    .pill {{
-        background:{UI_HEAD};
-        padding:8px 10px;
-        border-radius:8px;
-        font-size:12px;
-        color:{UI_TEXT};
-        font-weight:600;
-        display:inline-block;
-    }}
-    .chip {{
-        background:#F2F2F2;
-        padding:3px 7px;
-        border-radius:8px;
-        font-size:11px;
-        color:#666;
-        margin-right:4px;
-    }}
-    .stButton button {{
-        font-weight:700 !important;
-        border-radius:10px !important;
-    }}
-    .stTextInput input, .stNumberInput input, .stSelectbox select, .stTextArea textarea {{
-        border-radius:10px !important;
-    }}
-    </style>
-    """,
+.cos-card {{
+    background:{UI_CARD};
+    border-radius:14px;
+    padding:18px 20px;
+    border:1px solid rgba(0,0,0,0.06);
+    box-shadow:0 8px 30px rgba(0,0,0,0.05);
+    margin-bottom:18px;
+}}
+.cos-card-title {{
+    font-size:15px;
+    font-weight:800;
+    margin-bottom:8px;
+    color:{UI_TEXT};
+}}
+.cos-card-desc {{
+    font-size:12px;
+    color:{UI_MUTED};
+    margin-bottom:14px;
+}}
+.cos-divider {{
+    height:1px;
+    background:{UI_LINE};
+    margin:18px 0 22px 0;
+}}
+.small-muted {{ font-size:12px; color:{UI_MUTED}; }}
+.pill {{
+    background:{UI_HEAD};
+    padding:8px 10px;
+    border-radius:8px;
+    font-size:12px;
+    color:{UI_TEXT};
+    font-weight:600;
+    display:inline-block;
+}}
+.stButton button {{
+    font-weight:700 !important;
+    border-radius:10px !important;
+}}
+.stTextInput input, .stNumberInput input, .stSelectbox select, .stTextArea textarea {{
+    border-radius:10px !important;
+}}
+</style>
+""",
     unsafe_allow_html=True,
 )
 
 # ============================================================
 # API KEYS (Streamlit Secrets zuerst, dann ENV Fallback)
+# - Mapbox: viele nutzen MAPBOX_ACCESS_TOKEN -> wir supporten beides
 # ============================================================
 OPENAI_API_KEY = (st.secrets.get("OPENAI_API_KEY") or os.getenv("OPENAI_API_KEY") or "").strip()
 GOOGLE_MAPS_API_KEY = (st.secrets.get("GOOGLE_MAPS_API_KEY") or os.getenv("GOOGLE_MAPS_API_KEY") or "").strip()
-MAPBOX_API_KEY = (st.secrets.get("MAPBOX_API_KEY") or os.getenv("MAPBOX_API_KEY") or "").strip()
 
-# Aliase: damit der restliche Code (GMAPS_KEY / MAPBOX_KEY) sauber läuft
+MAPBOX_API_KEY = (
+    (st.secrets.get("MAPBOX_API_KEY") or "")
+    or (st.secrets.get("MAPBOX_ACCESS_TOKEN") or "")
+    or (os.getenv("MAPBOX_API_KEY") or "")
+    or (os.getenv("MAPBOX_ACCESS_TOKEN") or "")
+).strip()
+
+# Aliase (damit der restliche Code sauber läuft)
 OPENAI_KEY = OPENAI_API_KEY
 GMAPS_KEY = GOOGLE_MAPS_API_KEY
 MAPBOX_KEY = MAPBOX_API_KEY
 
 # ============================================================
-# API CLIENT
+# API CLIENT (OpenAI)
 # ============================================================
-client = OpenAI(api_key=OPENAI_API_KEY)
-
+client = OpenAI(api_key=OPENAI_API_KEY) if OPENAI_API_KEY else None
 
 # ============================================================
-# Helpers: color
+# Helpers: color palette
 # ============================================================
 ACC_RED = RGBColor(224, 5, 24)
 TABLE_GREY = RGBColor(120, 120, 120)
@@ -332,52 +336,48 @@ PALETTE = {
 # ============================================================
 # ASSETS
 # ============================================================
-ASSETS_DIR = (
-    os.path.join(os.path.dirname(__file__), "assets")
-    if "__file__" in globals()
-    else "assets"
-)
+ASSETS_DIR = _assets_dir()
 # ============================================================
 # Helpers: formatting
 # ============================================================
 NBSP = "\u00A0"
 
-
 def num_de(v: float, decimals: int = 0, suffix: str = "") -> str:
-    fmt = f"{v:,.{decimals}f}"
+    try:
+        fmt = f"{float(v):,.{decimals}f}"
+    except Exception:
+        fmt = f"{0.0:,.{decimals}f}"
     fmt = fmt.replace(",", "X").replace(".", ",").replace("X", ".")
     return f"{fmt}{suffix}"
-
 
 def euro(v: float, decimals: int = 0) -> str:
     return num_de(v, decimals, f"{NBSP}€")
 
-
 def area(v: float, decimals: int = 0) -> str:
     return num_de(v, decimals, f"{NBSP}m²")
 
-
 def dist_fmt(meters: Optional[float]) -> str:
     if meters is None:
+        return "-"
+    try:
+        meters = float(meters)
+    except Exception:
         return "-"
     if meters < 1000:
         return f"{int(round(meters))}{NBSP}m"
     km = meters / 1000.0
     return f"{km:.1f}".replace(".", ",") + f"{NBSP}km"
 
-
 def sanitize_filename(s: str) -> str:
+    # FIX: Regex so, dass KEIN "\w-" Range Error entsteht
     s = (s or "").strip()
-    s = re.sub(r"[^\w\- ]+", "", s, flags=re.U)
-    s = re.sub(r"\s+", "_", s).strip("_")
+    s = re.sub(r"[^\w \-]+", "", s, flags=re.UNICODE)  # hyphen escaped
+    s = re.sub(r"\s+", "", s).strip()
     return s or "Expose"
-
 
 def trim_to_sentence(text: str, max_len: int) -> str:
     t = (text or "").strip().replace("\n", " ")
-    if max_len and len(t) <= max_len:
-        return t
-    if not max_len:
+    if not max_len or len(t) <= max_len:
         return t
     clipped = t[:max_len].rstrip()
     last_break = max(clipped.rfind("."), clipped.rfind("!"), clipped.rfind("?"))
@@ -385,19 +385,15 @@ def trim_to_sentence(text: str, max_len: int) -> str:
         return clipped[: last_break + 1].rstrip()
     return clipped.rstrip().rstrip(",;:")
 
-
 def clip_text(text: str, max_len: int) -> str:
     t = (text or "").strip()
-    if max_len and len(t) <= max_len:
-        return t
-    if not max_len:
+    if not max_len or len(t) <= max_len:
         return t
     trimmed = t[:max_len].rstrip()
     cut = trimmed.rfind(" ")
     if cut >= max(12, int(max_len * 0.6)):
         trimmed = trimmed[:cut]
     return trimmed.rstrip(",;:")
-
 
 def uniq_by_content(uploads: List) -> List:
     out = []
@@ -432,7 +428,6 @@ def _remove_white_bg(img: PILImage.Image, threshold: int = 245) -> PILImage.Imag
     img.putdata(new)
     return img
 
-
 def to_png_bytes_from_path(path: str, remove_white: bool = False) -> Optional[BytesIO]:
     if not path or not os.path.exists(path):
         return None
@@ -446,7 +441,6 @@ def to_png_bytes_from_path(path: str, remove_white: bool = False) -> Optional[By
         return buf
     except Exception:
         return None
-
 
 def crop_to_aspect(img: PILImage.Image, target_w: int, target_h: int) -> PILImage.Image:
     target_ratio = target_w / target_h
@@ -464,7 +458,6 @@ def crop_to_aspect(img: PILImage.Image, target_w: int, target_h: int) -> PILImag
 
     return img.resize((target_w, target_h), resample=PILImage.LANCZOS)
 
-
 def image_fill_box_no_round(uploaded_or_buf, target_w: int = 2600, target_h: int = 1600) -> Optional[BytesIO]:
     if not uploaded_or_buf:
         return None
@@ -476,8 +469,7 @@ def image_fill_box_no_round(uploaded_or_buf, target_w: int = 2600, target_h: int
             img = PILImage.open(uploaded_or_buf).convert("RGBA")
 
         if img.width < target_w or img.height < target_h:
-            enhancer = ImageEnhance.Contrast(img)
-            img = enhancer.enhance(1.05)
+            img = ImageEnhance.Contrast(img).enhance(1.05)
             img = img.filter(ImageFilter.SHARPEN)
 
         img = crop_to_aspect(img, target_w, target_h)
@@ -488,7 +480,6 @@ def image_fill_box_no_round(uploaded_or_buf, target_w: int = 2600, target_h: int
     except Exception:
         return None
 
-
 def build_logo_png() -> Optional[BytesIO]:
     for ext in ("png", "jpg", "jpeg"):
         p = os.path.join(ASSETS_DIR, f"logo.{ext}")
@@ -497,11 +488,9 @@ def build_logo_png() -> Optional[BytesIO]:
             return b
     return None
 
-
 def load_background_png() -> Optional[BytesIO]:
     p = os.path.join(ASSETS_DIR, "background.png")
     return to_png_bytes_from_path(p, remove_white=False)
-
 
 def load_org_diagram() -> Optional[BytesIO]:
     for ext in ("png", "jpg", "jpeg"):
@@ -510,7 +499,6 @@ def load_org_diagram() -> Optional[BytesIO]:
         if b:
             return b
     return None
-
 
 def load_ref_images() -> List[BytesIO]:
     out: List[BytesIO] = []
@@ -522,10 +510,14 @@ def load_ref_images() -> List[BytesIO]:
                 out.append(b)
                 break
     return out
+
+
 # ============================================================
 # AI TEXT (Deutsch)
 # ============================================================
 def ai_text(prompt: str) -> str:
+    if client is None:
+        return ""
     sys = (
         "Du bist ein sachlicher Immobilienanalyst für Banken/Investoren. "
         "Keine Markdown-Formatierung, keine Sternchen, keine Bulletpoints. "
@@ -537,7 +529,6 @@ def ai_text(prompt: str) -> str:
         messages=[{"role": "system", "content": sys}, {"role": "user", "content": prompt}],
     )
     return (r.choices[0].message.content or "").strip()
-
 
 def sanitize_ai(text: str, max_chars: int = 1600) -> str:
     t0 = text or ""
@@ -554,8 +545,6 @@ def sanitize_ai(text: str, max_chars: int = 1600) -> str:
 # ============================================================
 def safe_div(a: float, b: float) -> float:
     return 0.0 if not b else float(a) / float(b)
-
-
 # ============================================================
 # ADDRESS HELPERS
 # ============================================================
@@ -569,11 +558,12 @@ def full_address_for_maps(street_full: str, city: str) -> str:
 # GOOGLE MAPS HELPERS (Deutsch)
 # ============================================================
 def gmaps_get(url: str, params: dict, timeout: int = 25) -> dict:
+    if not GMAPS_KEY:
+        raise RuntimeError("Google Maps API Key fehlt")
     r = requests.get(url, params=params, timeout=timeout)
     if r.status_code != 200:
         raise RuntimeError(f"Google API HTTP {r.status_code}")
     return r.json()
-
 
 def geocode(address: str) -> Tuple[float, float, str]:
     url = "https://maps.googleapis.com/maps/api/geocode/json"
@@ -583,7 +573,6 @@ def geocode(address: str) -> Tuple[float, float, str]:
     res = data["results"][0]
     loc = res["geometry"]["location"]
     return float(loc["lat"]), float(loc["lng"]), res.get("formatted_address", address)
-
 
 def places_nearby(lat: float, lng: float, place_type: str, radius: int, max_results: int) -> List[Dict]:
     url = "https://maps.googleapis.com/maps/api/place/nearbysearch/json"
@@ -611,7 +600,6 @@ def places_nearby(lat: float, lng: float, place_type: str, radius: int, max_resu
             }
         )
     return out
-
 
 def distance_matrix(origin_lat: float, origin_lng: float, dests: List[Tuple[float, float]], mode: str = "driving") -> List[Dict]:
     if not dests:
@@ -641,13 +629,11 @@ def distance_matrix(origin_lat: float, origin_lng: float, dests: List[Tuple[floa
             out.append({"distance_m": float(el["distance"]["value"])})
     return out
 
-
 def normalize_place_name(name: str) -> str:
     n = (name or "").strip()
     n = re.sub(r"\bCentral Station\b", "Hauptbahnhof", n, flags=re.I)
     n = re.sub(r"\bMain Station\b", "Hauptbahnhof", n, flags=re.I)
     return n
-
 
 def label_from_types(types: List[str], fallback: str) -> str:
     tset = set(types or [])
@@ -662,7 +648,6 @@ def label_from_types(types: List[str], fallback: str) -> str:
     if "convention_center" in tset:
         return "Messe"
     return fallback
-
 
 def pick_pois_for_macro(lat: float, lng: float) -> List[Dict]:
     candidates = []
@@ -697,7 +682,6 @@ def pick_pois_for_macro(lat: float, lng: float) -> List[Dict]:
 
     enriched.sort(key=lambda x: (x["distance_m"] is None, x["distance_m"] if x["distance_m"] is not None else 10**12))
     return enriched[:6]
-
 
 def pick_pois_for_micro(lat: float, lng: float) -> List[Dict]:
     tr = places_nearby(lat, lng, "train_station", 7000, 4)
@@ -736,8 +720,8 @@ def pick_pois_for_micro(lat: float, lng: float) -> List[Dict]:
 def mapbox_static_image(center: str, zoom: int, size: str = "640x360", scale: int = 2) -> BytesIO:
     if not MAPBOX_KEY:
         raise RuntimeError("Mapbox API Key fehlt")
-
     zoom = int(max(0, min(22, int(zoom))))
+
     try:
         width_str, height_str = size.lower().split("x")
         width, height = int(width_str), int(height_str)
@@ -758,7 +742,6 @@ def mapbox_static_image(center: str, zoom: int, size: str = "640x360", scale: in
         raise RuntimeError(f"Mapbox Static Fehler (HTTP {r.status_code}).")
     return BytesIO(r.content)
 
-
 def mapbox_static_image_3d(
     center: str,
     zoom: int,
@@ -770,10 +753,10 @@ def mapbox_static_image_3d(
 ) -> BytesIO:
     if not MAPBOX_KEY:
         raise RuntimeError("Mapbox API Key fehlt")
-
     zoom = int(max(0, min(22, int(zoom))))
     bearing = int(max(0, min(360, int(bearing))))
     pitch = int(max(0, min(60, int(pitch))))
+
     try:
         width_str, height_str = size.lower().split("x")
         width, height = int(width_str), int(height_str)
@@ -797,7 +780,6 @@ def mapbox_static_image_3d(
         raise RuntimeError(f"Mapbox 3D Fehler (HTTP {r.status_code}).")
     return BytesIO(r.content)
 
-
 def _make_map_placeholder_png(text: str, w: int = 1280, h: int = 720) -> BytesIO:
     img = PILImage.new("RGBA", (w, h), (236, 236, 236, 255))
     draw = ImageDraw.Draw(img)
@@ -808,8 +790,7 @@ def _make_map_placeholder_png(text: str, w: int = 1280, h: int = 720) -> BytesIO
 
     txt = (text or "").strip() or "Karte aktuell nicht verfügbar."
     words = txt.split()
-    lines = []
-    cur = ""
+    lines, cur = [], ""
     for wd in words:
         test = (cur + " " + wd).strip()
         if len(test) > 34 and cur:
@@ -819,8 +800,8 @@ def _make_map_placeholder_png(text: str, w: int = 1280, h: int = 720) -> BytesIO
             cur = test
     if cur:
         lines.append(cur)
-
     lines = lines[:4]
+
     total_h = 0
     sizes = []
     for ln in lines:
@@ -843,7 +824,6 @@ def _make_map_placeholder_png(text: str, w: int = 1280, h: int = 720) -> BytesIO
     out.seek(0)
     return out
 
-
 def _latlng_to_pixel(lat: float, lng: float, zoom: int) -> Tuple[float, float]:
     siny = math.sin(lat * math.pi / 180.0)
     siny = min(max(siny, -0.9999), 0.9999)
@@ -851,7 +831,6 @@ def _latlng_to_pixel(lat: float, lng: float, zoom: int) -> Tuple[float, float]:
     x = (lng + 180.0) / 360.0 * scale
     y = (0.5 - math.log((1 + siny) / (1 - siny)) / (4 * math.pi)) * scale
     return x, y
-
 
 def overlay_markers_on_static_map(
     base_img_bytes: BytesIO,
@@ -875,19 +854,22 @@ def overlay_markers_on_static_map(
         return (xw - tlx, yw - tly)
 
     draw = ImageDraw.Draw(img)
+    badge_r = max(14, int(min(W, H) * 0.018))
+    font_size = max(16, int(badge_r * 1.20))
     try:
-        font = ImageFont.truetype("Arial.ttf", 34)
+        font = ImageFont.truetype("Arial.ttf", font_size)
     except Exception:
         font = ImageFont.load_default()
 
     RED = project_color
+    ink = (20, 20, 20, 255)
 
-    # Standort-Zielscheibe (immer)
+    # Standort Zielscheibe
     px, py = world_to_img(center_lat, center_lng)
-    r_outer = 16
-    r_inner = 5
-    draw.ellipse((px - (r_outer + 8), py - (r_outer + 8), px + (r_outer + 8), py + (r_outer + 8)), fill=(255, 255, 255, 210))
-    draw.ellipse((px - r_outer, py - r_outer, px + r_outer, py + r_outer), outline=RED, width=5)
+    r_outer = max(16, int(badge_r * 1.15))
+    r_inner = max(5, int(badge_r * 0.35))
+    draw.ellipse((px - (r_outer + 10), py - (r_outer + 10), px + (r_outer + 10), py + (r_outer + 10)), fill=(255, 255, 255, 210))
+    draw.ellipse((px - r_outer, py - r_outer, px + r_outer, py + r_outer), outline=RED, width=max(3, int(badge_r * 0.28)))
     draw.ellipse((px - r_inner, py - r_inner, px + r_inner, py + r_inner), fill=RED)
 
     if not show_poi_badges:
@@ -896,33 +878,27 @@ def overlay_markers_on_static_map(
         out.seek(0)
         return out
 
-    def draw_centered_text(x: float, y: float, text: str, fill, shadow: bool = False):
+    def draw_centered_text(x: float, y: float, text: str, fill):
         try:
-            if shadow:
-                draw.text((x + 1, y + 1), text, fill=(0, 0, 0, 120), font=font, anchor="mm")
             draw.text((x, y), text, fill=fill, font=font, anchor="mm")
         except TypeError:
             bbox = draw.textbbox((0, 0), text, font=font)
             tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-            if shadow:
-                draw.text((x - tw / 2 + 1, y - th / 2 + 1), text, fill=(0, 0, 0, 120), font=font)
             draw.text((x - tw / 2, y - th / 2), text, fill=fill, font=font)
 
-    badge_r = 16
     for i, p in enumerate((pois or [])[:6], start=1):
         plat, plng = p.get("lat"), p.get("lng")
         if plat is None or plng is None:
             continue
         x, y = world_to_img(float(plat), float(plng))
         draw.ellipse((x - (badge_r + 6), y - (badge_r + 6), x + (badge_r + 6), y + (badge_r + 6)), fill=(255, 255, 255, 230))
-        draw.ellipse((x - badge_r, y - badge_r, x + badge_r, y + badge_r), fill=RED)
-        draw_centered_text(x, y, str(i), fill=(255, 255, 255, 255), shadow=True)
+        draw.ellipse((x - badge_r, y - badge_r, x + badge_r, y + badge_r), fill=(255, 255, 255, 255), outline=RED, width=max(2, int(badge_r * 0.18)))
+        draw_centered_text(x, y, str(i), fill=ink)
 
     out = BytesIO()
     img.save(out, format="PNG")
     out.seek(0)
     return out
-
 
 def try_build_map_with_fallback(lat: float, lng: float, zoom: int, pois: List[Dict], show_distances: bool) -> BytesIO:
     try:
@@ -959,7 +935,6 @@ def _estimate_lines(text: str, chars_per_line: int) -> int:
             continue
         lines += max(1, math.ceil(len(para) / max(1, chars_per_line)))
     return max(1, lines)
-
 
 def add_textbox(
     slide,
@@ -1000,7 +975,6 @@ def add_textbox(
         run.font.name = font_name
     return tb
 
-
 def add_text_autofit(
     slide,
     x,
@@ -1039,7 +1013,6 @@ def add_text_autofit(
         v_anchor=v_anchor,
         font_name=font_name,
     )
-
 
 def add_textbox_compact(
     slide,
@@ -1081,7 +1054,6 @@ def add_textbox_compact(
         run.font.name = font_name
     return tb
 
-
 def add_text_autofit_compact(
     slide,
     x,
@@ -1119,7 +1091,6 @@ def add_text_autofit_compact(
         font_name=font_name,
     )
 
-
 def rect(slide, x, y, w, h, fill: RGBColor, line: Optional[RGBColor] = None, lw: float = 1.0):
     shp = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(x), Inches(y), Inches(w), Inches(h))
     shp.fill.solid()
@@ -1131,12 +1102,10 @@ def rect(slide, x, y, w, h, fill: RGBColor, line: Optional[RGBColor] = None, lw:
         shp.line.width = Pt(lw)
     return shp
 
-
 def set_bg(slide, color: RGBColor):
     fill = slide.background.fill
     fill.solid()
     fill.fore_color.rgb = color
-
 
 def add_picture(
     slide,
@@ -1166,7 +1135,6 @@ def add_picture(
     img_buf.seek(0)
     return slide.shapes.add_picture(img_buf, Inches(x), Inches(y), width=Inches(w), height=Inches(h))
 
-
 def add_logo(
     slide,
     logo_png: Optional[BytesIO],
@@ -1184,7 +1152,6 @@ def add_logo(
     y = y_override if y_override is not None else 0.18
     logo_png.seek(0)
     slide.shapes.add_picture(logo_png, Inches(x), Inches(y), width=Inches(logo_w), height=Inches(logo_h))
-
 
 def _set_shape_fill_transparency(shape, alpha: float):
     try:
@@ -1217,60 +1184,13 @@ def _set_shape_fill_transparency(shape, alpha: float):
             alpha_el = OxmlElement("a:alpha")
             srgbClr.append(alpha_el)
 
-        # PowerPoint expects alpha val where 100000=opaque; we invert for "transparency feel"
         alpha_el.set("val", str(100000 - a))
     except Exception:
         pass
 
 
-def add_3d_value(
-    slide,
-    x,
-    y,
-    w,
-    h,
-    text,
-    size=28,
-    main=RGBColor(20, 20, 20),
-    shadow=RGBColor(210, 210, 210),
-    dx=0.02,
-    dy=0.02,
-    bold=False,
-    align=PP_ALIGN.LEFT,
-    font_name: Optional[str] = None,
-):
-    add_textbox(
-        slide,
-        x + dx,
-        y + dy,
-        w,
-        h,
-        text,
-        size=size,
-        bold=bold,
-        color=shadow,
-        align=align,
-        v_anchor=MSO_ANCHOR.TOP,
-        font_name=font_name,
-    )
-    add_textbox(
-        slide,
-        x,
-        y,
-        w,
-        h,
-        text,
-        size=size,
-        bold=bold,
-        color=main,
-        align=align,
-        v_anchor=MSO_ANCHOR.TOP,
-        font_name=font_name,
-    )
-
-
 # ============================================================
-# PPTX TABLE BORDER
+# PPTX TABLE BORDER + TABLE
 # ============================================================
 def _set_cell_border(cell, color="C8C8C8", width="12700"):
     tc = cell._tc
@@ -1303,7 +1223,6 @@ def _set_cell_border(cell, color="C8C8C8", width="12700"):
             ln.append(prstDash)
         prstDash.set("val", "solid")
 
-
 def add_table(
     slide,
     x,
@@ -1322,7 +1241,6 @@ def add_table(
     n_cols = max(len(r) for r in rows)
     tbl = slide.shapes.add_table(n_rows, n_cols, Inches(x), Inches(y), Inches(w), Inches(h)).table
 
-    # Spaltenbreiten (bankfähig, ohne Umbrüche)
     props = [0.20, 0.09, 0.09, 0.10, 0.09, 0.07, 0.11, 0.10, 0.08, 0.07]
     for i in range(n_cols):
         p = props[i] if i < len(props) else 1.0 / n_cols
@@ -1358,116 +1276,8 @@ def add_table(
             cell.fill.solid()
             cell.fill.fore_color.rgb = header_fill if r == 0 else (zebra_a if (r % 2 == 0) else zebra_b)
             _set_cell_border(cell, color=border_hex, width="12700")
+
     return tbl
-
-
-# ============================================================
-# PPTX - DISTANCE LIST (optional helper)
-# ============================================================
-def draw_poi_list_vertical(slide, x, y, w, h, pois: List[Dict], palette):
-    LINEC = palette["LINE"]
-    TILE = palette["TILE"]
-    SOFT = palette["SOFT"]
-    GREY = palette["GREY"]
-    TEXT = palette["TEXT_DARK"]
-    ACC = palette["ACC"]
-
-    rect(slide, x, y, w, h, fill=SOFT, line=LINEC, lw=1)
-    pad = 0.08
-    inner_x, inner_y = x + pad, y + pad
-    inner_w, inner_h = w - 2 * pad, h - 2 * pad
-
-    items = (pois or [])[:6]
-    if not items:
-        rect(slide, inner_x, inner_y, inner_w, inner_h, fill=TILE, line=LINEC, lw=1)
-        add_textbox_compact(
-            slide,
-            inner_x,
-            inner_y,
-            inner_w,
-            inner_h,
-            "Keine Standorte gefunden",
-            size=10.0,
-            color=GREY,
-            align=PP_ALIGN.CENTER,
-        )
-        return
-
-    gapy = 0.05
-    n = len(items)
-    row_h = (inner_h - gapy * (n - 1)) / n
-    if row_h < 0.58 and n > 1:
-        gapy = 0.04
-        row_h = (inner_h - gapy * (n - 1)) / n
-
-    dist_col_w = min(1.10, inner_w * 0.36)
-    name_col_w = inner_w - dist_col_w
-    bar_w = 0.075
-
-    for i, p in enumerate(items, start=1):
-        cy = inner_y + (i - 1) * (row_h + gapy)
-        rect(slide, inner_x, cy, inner_w, row_h, fill=TILE, line=LINEC, lw=1)
-        rect(slide, inner_x, cy, bar_w, row_h, fill=ACC, line=ACC, lw=0)
-
-        add_textbox_compact(
-            slide,
-            inner_x,
-            cy,
-            bar_w,
-            row_h,
-            str(i),
-            size=9.2,
-            bold=True,
-            color=RGBColor(255, 255, 255),
-            align=PP_ALIGN.CENTER,
-        )
-
-        name = clip_text((p.get("name") or "").strip() or "-", 42)
-        label = clip_text((p.get("label") or "").strip(), 32)
-        d = dist_fmt(p.get("distance_m"))
-
-        top_h = row_h * 0.60
-        bot_h = row_h - top_h
-
-        add_text_autofit_compact(
-            slide,
-            inner_x + bar_w + 0.03,
-            cy + 0.01,
-            name_col_w - 0.11,
-            top_h - 0.02,
-            name,
-            start_size=9.0,
-            min_size=6.8,
-            color=TEXT,
-            bold=True,
-            align=PP_ALIGN.LEFT,
-        )
-        add_text_autofit_compact(
-            slide,
-            inner_x + bar_w + 0.03 + name_col_w,
-            cy + 0.01,
-            dist_col_w - 0.12,
-            top_h - 0.02,
-            d,
-            start_size=8.8,
-            min_size=6.8,
-            color=TEXT,
-            bold=False,
-            align=PP_ALIGN.RIGHT,
-        )
-        add_text_autofit_compact(
-            slide,
-            inner_x + bar_w + 0.03,
-            cy + top_h,
-            inner_w - bar_w - 0.06,
-            bot_h,
-            label,
-            start_size=7.9,
-            min_size=6.5,
-            color=GREY,
-            bold=False,
-            align=PP_ALIGN.LEFT,
-        )
 
 
 # ============================================================
@@ -1479,18 +1289,14 @@ def get_logo_path_ui() -> Optional[str]:
         if os.path.exists(p):
             return p
     return None
-
-
 # ============================================================
 # Step navigation
 # ============================================================
 if "step" not in st.session_state:
     st.session_state.step = 1
 
-
 def set_step(n: int):
     st.session_state.step = int(n)
-
 
 # ============================================================
 # Fixed company data
@@ -1503,12 +1309,10 @@ company_web = "www.cosimo-group.de"
 company_email = "info@cosimo-group.de"
 company_register = "Amtsgericht Duisburg - HRB 7035"
 
-
 # ============================================================
-# Header shell
+# Shell Header
 # ============================================================
 logo_path_ui = get_logo_path_ui()
-
 st.markdown('<div class="cos-shell">', unsafe_allow_html=True)
 hL, hR = st.columns([1.55, 0.45], gap="large")
 
@@ -1545,7 +1349,6 @@ with nav[3]:
 
 st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
 
-
 # ============================================================
 # Session init helper + card helpers
 # ============================================================
@@ -1553,16 +1356,16 @@ def ss_init(key: str, value):
     if key not in st.session_state:
         st.session_state[key] = value
 
-
 def card_start(title: str, desc: str = ""):
     st.markdown("<div class='cos-card'>", unsafe_allow_html=True)
     st.markdown(f"<div class='cos-card-title'>{title}</div>", unsafe_allow_html=True)
     if desc:
         st.markdown(f"<div class='cos-card-desc'>{desc}</div>", unsafe_allow_html=True)
 
-
 def card_end():
     st.markdown("</div>", unsafe_allow_html=True)
+
+
 # ============================================================
 # Step 1 - Adresse & Basis + Karten-Zoom + Marker-Schalter
 # ============================================================
@@ -1572,6 +1375,7 @@ ss_init("city", "Potsdam")
 ss_init("district", "Stadtmitte")
 ss_init("projektart", "Neubau - Mixed Use")
 ss_init("project_status", "Neubauprojekt")
+
 ss_init("macro_zoom", 9)
 ss_init("micro_zoom", 17)
 ss_init("macro_show_markers", True)
@@ -1581,19 +1385,13 @@ if st.session_state.step == 1:
     card_start("Adresse & Basis", "Zentrale Projektdaten für die Titelseiten und Karten.")
     a1, a3, a4 = st.columns([1.55, 1.0, 1.0], gap="large")
     with a1:
-        st.session_state.street_full = st.text_input(
-            "Straße inkl. Hausnummer", value=st.session_state.street_full
-        )
+        st.session_state.street_full = st.text_input("Straße inkl. Hausnummer", value=st.session_state.street_full)
     with a3:
         st.session_state.city = st.text_input("Stadt", value=st.session_state.city)
     with a4:
-        st.session_state.district = st.text_input(
-            "Stadtteil/Bezirk", value=st.session_state.district
-        )
+        st.session_state.district = st.text_input("Stadtteil/Bezirk", value=st.session_state.district)
 
-    st.session_state.projektart = st.text_input(
-        "Projektart (Titel)", value=st.session_state.projektart
-    )
+    st.session_state.projektart = st.text_input("Projektart (Titel)", value=st.session_state.projektart)
     st.session_state.project_status = st.selectbox(
         "Projektstatus",
         options=["Neubauprojekt", "Bestandsprojekt"],
@@ -1636,38 +1434,23 @@ if st.session_state.step == 1:
 
     card_start("Karten-Vorschau", "Vorschau entspricht der PowerPoint (Hybrid-Karte).")
     try:
-        lat, lng, _ = geocode(
-            full_address_for_maps(st.session_state.street_full, st.session_state.city)
-        )
+        lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
         macro_pois = pick_pois_for_macro(lat, lng)
         micro_pois = pick_pois_for_micro(lat, lng)
 
         pL, pR = st.columns([1, 1], gap="large")
         with pL:
-            st.markdown(
-                "<div class='small-muted'><b>Makrolage</b></div>",
-                unsafe_allow_html=True,
-            )
+            st.markdown("<div class='small-muted'><b>Makrolage</b></div>", unsafe_allow_html=True)
             m = try_build_map_with_fallback(
-                lat,
-                lng,
-                zoom=int(st.session_state.macro_zoom),
-                pois=macro_pois,
-                show_distances=bool(st.session_state.macro_show_markers),
+                lat, lng, zoom=int(st.session_state.macro_zoom),
+                pois=macro_pois, show_distances=bool(st.session_state.macro_show_markers),
             )
             st.image(m, use_container_width=True)
-
         with pR:
-            st.markdown(
-                "<div class='small-muted'><b>Mikrolage</b></div>",
-                unsafe_allow_html=True,
-            )
+            st.markdown("<div class='small-muted'><b>Mikrolage</b></div>", unsafe_allow_html=True)
             mi = try_build_map_with_fallback(
-                lat,
-                lng,
-                zoom=int(st.session_state.micro_zoom),
-                pois=micro_pois,
-                show_distances=bool(st.session_state.micro_show_markers),
+                lat, lng, zoom=int(st.session_state.micro_zoom),
+                pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers),
             )
             st.image(mi, use_container_width=True)
     except Exception as e:
@@ -1676,12 +1459,12 @@ if st.session_state.step == 1:
 
 
 # ============================================================
-# Step 2 - Tabelle / Eckdaten (Kürzel) + BGF o.i./u.i. + GRZ/GFZ + freie Fußnote
+# Step 2 - Tabelle / Eckdaten
 # ============================================================
-ss_init("site_area_m2", 0.0)          # Grundstücksfläche
-ss_init("site_coverage_m2", 0.0)      # Grundfläche (überbaute Fläche)
-ss_init("gross_floor_area_m2", 0.0)   # Geschossfläche (für GFZ)
-ss_init("free_footnote", "")          # frei editierbar
+ss_init("site_area_m2", 0.0)
+ss_init("site_coverage_m2", 0.0)
+ss_init("gross_floor_area_m2", 0.0)
+ss_init("free_footnote", "")
 
 UNIT_PRESETS = [
     {"id": "WE", "code": "WE", "label": "Wohnen"},
@@ -1698,8 +1481,8 @@ ss_init("active_units", ["WE", "GE", "ST_oi"])
 
 DEFAULT_UNIT_VALUES = {
     "WE": {"bgf_oi": 3100.0, "bgf_ui": 120.0, "nf": 2600.0, "qty": 48, "bill": "pro_m2", "rate": 15.5, "marker": ""},
-    "GE": {"bgf_oi": 1350.0, "bgf_ui": 90.0,  "nf": 1100.0, "qty": 5,  "bill": "pro_m2", "rate": 18.0, "marker": ""},
-    "ST_oi": {"bgf_oi": 140.0,  "bgf_ui": 0.0,   "nf": 0.0,    "qty": 40, "bill": "pro_einheit", "rate": 65.0, "marker": ""},
+    "GE": {"bgf_oi": 1350.0, "bgf_ui": 90.0, "nf": 1100.0, "qty": 5, "bill": "pro_m2", "rate": 18.0, "marker": ""},
+    "ST_oi": {"bgf_oi": 140.0, "bgf_ui": 0.0, "nf": 0.0, "qty": 40, "bill": "pro_einheit", "rate": 65.0, "marker": ""},
 }
 
 ss_init(
@@ -1725,7 +1508,6 @@ BILLING = {
     "pro_m2": "NM pro m²/Monat (€)",
 }
 
-
 def compute_row(row: dict) -> dict:
     code = (row.get("code") or "").strip()
     label = (row.get("label") or "").strip()
@@ -1739,12 +1521,11 @@ def compute_row(row: dict) -> dict:
 
     bgf_total = bgf_oi + bgf_ui
 
-    # Monatsnetto
     if bill == "pro_m2":
         nm_month = nf * rate if nf and rate else 0.0
         nm_unit = (nm_month / qty) if qty else 0.0
         nm_m2 = rate
-    else:  # pro_einheit
+    else:
         nm_month = qty * rate if qty and rate else 0.0
         nm_unit = rate
         nm_m2 = (nm_month / nf) if nf else 0.0
@@ -1768,7 +1549,6 @@ def compute_row(row: dict) -> dict:
         "nme_pa": nme_pa,
     }
 
-
 def build_table_rows_kurzeln() -> Tuple[List[List[str]], Dict[str, float]]:
     header = [
         "Kürzel / Nutzung",
@@ -1783,7 +1563,6 @@ def build_table_rows_kurzeln() -> Tuple[List[List[str]], Dict[str, float]]:
         "NME p.a.",
     ]
     rows = [header]
-
     sum_bgf = 0.0
     sum_nf = 0.0
     sum_nm_month = 0.0
@@ -1791,7 +1570,7 @@ def build_table_rows_kurzeln() -> Tuple[List[List[str]], Dict[str, float]]:
 
     for u in UNIT_PRESETS:
         uid = u["id"]
-        if uid not in st.session_state.active_units:
+        if uid not in (st.session_state.active_units or []):
             continue
         row = st.session_state.unit_data.get(uid, {})
         if not row:
@@ -1823,56 +1602,16 @@ def build_table_rows_kurzeln() -> Tuple[List[List[str]], Dict[str, float]]:
         )
 
     rows.append(
-        [
-            "Summe",
-            "",
-            "",
-            num_de(sum_bgf, 0),
-            num_de(sum_nf, 0),
-            "",
-            euro(sum_nm_month, 0),
-            "",
-            "",
-            euro(sum_nme, 0),
-        ]
+        ["Summe", "", "", num_de(sum_bgf, 0), num_de(sum_nf, 0), "", euro(sum_nm_month, 0), "", "", euro(sum_nme, 0)]
     )
-
     totals = {"sum_bgf": sum_bgf, "sum_nf": sum_nf, "sum_nm_month": sum_nm_month, "sum_nme": sum_nme}
     return rows, totals
-
-
-def build_company_lines_for_businesscard(managing_director: str) -> List[str]:
-    lines = []
-    if company_name:
-        lines.append(company_name)
-    if company_street:
-        lines.append(company_street)
-    if company_zip_city:
-        lines.append(company_zip_city)
-    if company_phone:
-        lines.append(company_phone)
-    if company_email:
-        lines.append(company_email)
-    if company_web:
-        lines.append(company_web)
-    if managing_director:
-        lines.append(managing_director)
-    return lines[:9]
-
 
 def build_project_description_text_kurzeln() -> str:
     rows, totals = build_table_rows_kurzeln()
 
-    grz = (
-        safe_div(float(st.session_state.site_coverage_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0))
-        if float(st.session_state.site_area_m2 or 0.0)
-        else 0.0
-    )
-    gfz = (
-        safe_div(float(st.session_state.gross_floor_area_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0))
-        if float(st.session_state.site_area_m2 or 0.0)
-        else 0.0
-    )
+    grz = safe_div(float(st.session_state.site_coverage_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0)) if float(st.session_state.site_area_m2 or 0.0) else 0.0
+    gfz = safe_div(float(st.session_state.gross_floor_area_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0)) if float(st.session_state.site_area_m2 or 0.0) else 0.0
 
     facts = {
         "Adresse": f"{st.session_state.street_full}, {st.session_state.city} ({st.session_state.district})",
@@ -1896,7 +1635,6 @@ def build_project_description_text_kurzeln() -> str:
     )
     return sanitize_ai(ai_text(prompt), max_chars=950)
 
-
 def build_company_about_text_extra(managing_director: str) -> str:
     facts = {
         "Unternehmen": company_name,
@@ -1913,10 +1651,6 @@ def build_company_about_text_extra(managing_director: str) -> str:
     )
     return sanitize_ai(ai_text(prompt), max_chars=900)
 
-
-# ============================================================
-# Step 2 UI
-# ============================================================
 if st.session_state.step == 2:
     card_start("Tabelle / Eckdaten", "Nutzungen auswählen, dann Werte pflegen. Ausgabe wird bankfähig formatiert.")
     st.markdown("<div class='pill'>Nutzungen</div>", unsafe_allow_html=True)
@@ -1925,7 +1659,6 @@ if st.session_state.step == 2:
     unit_ids = [u["id"] for u in UNIT_PRESETS]
     selected = set(st.session_state.active_units or [])
 
-    # kompakte Checkbox Grid
     for idx, u in enumerate(UNIT_PRESETS):
         with cols[idx % 4]:
             checked = st.checkbox(
@@ -1941,8 +1674,8 @@ if st.session_state.step == 2:
     st.session_state.active_units = [uid for uid in unit_ids if uid in selected]
 
     st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
-
     st.markdown("<div class='pill'>Grundstück / Kennzahlen</div>", unsafe_allow_html=True)
+
     g1, g2, g3 = st.columns([1, 1, 1], gap="large")
     with g1:
         st.session_state.site_area_m2 = st.number_input(
@@ -2033,10 +1766,10 @@ if st.session_state.step == 2:
         "Fußnote(n) (frei)",
         value=st.session_state.free_footnote,
         height=90,
+        key="free_footnote_textarea",
     )
 
-    # Preview Tabelle
-    rows_preview, totals_preview = build_table_rows_kurzeln()
+    rows_preview, _ = build_table_rows_kurzeln()
     st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
     st.markdown("<div class='pill'>Preview</div>", unsafe_allow_html=True)
     st.dataframe(rows_preview, use_container_width=True)
@@ -2085,23 +1818,21 @@ if st.session_state.step == 3:
     st.session_state.bautenstand_text = st.text_input(
         "Titel für Bautenstand-Slides (optional)",
         value=st.session_state.bautenstand_text,
+        key="bautenstand_text_input",
     )
 
     st.session_state.gallery_title_choice = st.selectbox(
         "Standard-Titel Bautenstand (wenn oben leer)",
-        options=[
-            "Bilder aktueller Bautenstand",
-            "Baufortschritt",
-            "Aktueller Projektstand",
-            "Bestand / Baustelle",
-        ],
+        options=["Bilder aktueller Bautenstand", "Baufortschritt", "Aktueller Projektstand", "Bestand / Baustelle"],
         index=0,
+        key="gallery_title_choice_select",
     )
 
     card_end()
-# ============================================================
+
+# =========================================================
 # PPTX BUILD
-# ============================================================
+# =========================================================
 def build_pptx() -> Tuple[BytesIO, str]:
     prs = Presentation()
     prs.slide_width = Inches(13.333)
@@ -2112,41 +1843,37 @@ def build_pptx() -> Tuple[BytesIO, str]:
     THEME = {
         "font": "Segoe UI",
         "colors": {
-            "bg": RGBColor(248, 248, 247),
+            "bg": RGBColor(246, 246, 244),
             "surface": RGBColor(255, 255, 255),
-            "soft": RGBColor(244, 244, 242),
-            "line": RGBColor(220, 220, 218),
-            "charcoal": RGBColor(24, 26, 28),
-            "muted": RGBColor(96, 99, 102),
+            "soft": RGBColor(242, 242, 240),
+            "line": RGBColor(226, 226, 224),
+            "charcoal": RGBColor(17, 17, 17),
+            "muted": RGBColor(104, 104, 104),
             "red": RGBColor(224, 5, 24),
-            "ink": RGBColor(40, 42, 45),
+            "ink": RGBColor(32, 32, 32),
         },
         "sizes": {
-            "h1": 34,
+            "h1": 36,
             "h2": 24,
-            "h3": 18,
+            "h3": 17,
             "body": 11,
-            "meta": 9.5,
+            "meta": 9.4,
             "kpi": 26,
         },
         "spacing": {
-            "xs": 0.06,
+            "xs": 0.05,
             "sm": 0.12,
-            "md": 0.20,
-            "lg": 0.32,
-            "xl": 0.48,
-            "xxl": 0.72,
+            "md": 0.22,
+            "lg": 0.36,
+            "xl": 0.52,
+            "xxl": 0.86,
         },
     }
 
-    logo_png = build_logo_png()
-
-    nowb = datetime.now(ZoneInfo("Europe/Berlin"))
-    stand_val = nowb.strftime("%d.%m.%Y")
-
+    # ---- Grid ----
     GRID_COLS = 12
-    GRID_MARGIN = 0.70
-    GRID_GUTTER = 0.18
+    GRID_MARGIN = 0.85
+    GRID_GUTTER = 0.20
     COL_W = (W - 2 * GRID_MARGIN - GRID_GUTTER * (GRID_COLS - 1)) / GRID_COLS
 
     def col(col_index: int, span: int = 1) -> Tuple[float, float]:
@@ -2154,80 +1881,13 @@ def build_pptx() -> Tuple[BytesIO, str]:
         w = (COL_W * span) + GRID_GUTTER * (span - 1)
         return x, w
 
-    def add_exclamation(slide, center_x: float, center_y: float, height: float, color: RGBColor, opacity: float):
-        bar_h = height * 0.62
-        bar_w = height * 0.08
-        dot_size = height * 0.10
+    def safe_text(value: str, fallback: str = "—") -> str:
+        txt = (value or "").strip()
+        return txt if txt else fallback
 
-        top_y = center_y - (height / 2.0)
-        bar_x = center_x - (bar_w / 2.0)
-        dot_x = center_x - (dot_size / 2.0)
-        dot_y = top_y + bar_h + dot_size * 0.35
-
-        bar = rect(slide, bar_x, top_y, bar_w, bar_h, fill=color, line=color, lw=0)
-        dot = rect(slide, dot_x, dot_y, dot_size, dot_size, fill=color, line=color, lw=0)
-
-        _set_shape_fill_transparency(bar, alpha=opacity)
-        _set_shape_fill_transparency(dot, alpha=opacity)
-
-    def slide_base(slide, title: str, subtitle: str = "", label: str = "EXPOSÉ", show_logo=True):
-        set_bg(slide, THEME["colors"]["bg"])
-
-        rect(slide, GRID_MARGIN, 0.30, 0.38, 0.04, fill=THEME["colors"]["red"], line=THEME["colors"]["red"], lw=0)
-        add_textbox(
-            slide,
-            GRID_MARGIN + 0.46,
-            0.22,
-            W - GRID_MARGIN * 2 - 0.46,
-            0.26,
-            label.upper(),
-            size=9.2,
-            bold=True,
-            color=THEME["colors"]["muted"],
-            align=PP_ALIGN.LEFT,
-            v_anchor=MSO_ANCHOR.MIDDLE,
-            font_name=THEME["font"],
-        )
-        add_textbox(
-            slide,
-            GRID_MARGIN,
-            0.52,
-            W - GRID_MARGIN * 2,
-            0.55,
-            title,
-            size=THEME["sizes"]["h2"],
-            bold=True,
-            color=THEME["colors"]["charcoal"],
-            align=PP_ALIGN.LEFT,
-            v_anchor=MSO_ANCHOR.TOP,
-            font_name=THEME["font"],
-        )
-        if subtitle:
-            add_textbox(
-                slide,
-                GRID_MARGIN,
-                0.98,
-                W - GRID_MARGIN * 2,
-                0.30,
-                subtitle,
-                size=THEME["sizes"]["meta"],
-                bold=False,
-                color=THEME["colors"]["muted"],
-                align=PP_ALIGN.LEFT,
-                v_anchor=MSO_ANCHOR.TOP,
-                font_name=THEME["font"],
-            )
-        rect(slide, GRID_MARGIN, 1.20, W - 2 * GRID_MARGIN, 0.02, fill=THEME["colors"]["line"], line=THEME["colors"]["line"], lw=0)
-        if show_logo:
-            add_logo(
-                slide,
-                logo_png,
-                slide_w=W,
-                x_override=W - GRID_MARGIN - 1.60,
-                y_override=0.20,
-                w_override=1.60,
-                h_override=0.55,
-            )
+    def format_location(district: str, city: str) -> str:
+        parts = [p for p in [district, city] if (p or "").strip()]
+        return ", ".join(parts) if parts else "—"
 
     def card(slide, x, y, w, h, fill=None, line=None, lw=1):
         return rect(
@@ -2241,125 +1901,134 @@ def build_pptx() -> Tuple[BytesIO, str]:
             lw=lw,
         )
 
-    def add_image(slide, img, x, y, w, h, label: Optional[str] = None):
-        card(slide, x, y, w, h, fill=THEME["colors"]["surface"], line=THEME["colors"]["line"])
-        add_picture(
+    def draw_header_minimal(slide, title: str, subtitle: str = ""):
+        set_bg(slide, THEME["colors"]["bg"])
+        add_textbox(
             slide,
-            img,
-            x + 0.06,
-            y + 0.06,
-            w - 0.12,
-            h - 0.12,
-            placeholder_text="Kein Bild vorhanden.",
-            placeholder_color=THEME["colors"]["muted"],
+            GRID_MARGIN,
+            0.55,
+            W - 2 * GRID_MARGIN,
+            0.50,
+            title,
+            size=THEME["sizes"]["h2"],
+            bold=True,
+            color=THEME["colors"]["charcoal"],
+            align=PP_ALIGN.LEFT,
+            v_anchor=MSO_ANCHOR.TOP,
+            font_name=THEME["font"],
         )
-        if label:
-            rect(slide, x, y, w, 0.24, fill=THEME["colors"]["surface"], line=THEME["colors"]["surface"], lw=0)
+        if subtitle:
             add_textbox(
                 slide,
-                x + 0.12,
-                y + 0.04,
-                w - 0.24,
-                0.22,
-                label,
-                size=9.0,
-                bold=True,
+                GRID_MARGIN,
+                1.02,
+                W - 2 * GRID_MARGIN,
+                0.32,
+                subtitle,
+                size=THEME["sizes"]["meta"],
                 color=THEME["colors"]["muted"],
                 align=PP_ALIGN.LEFT,
                 v_anchor=MSO_ANCHOR.TOP,
                 font_name=THEME["font"],
             )
 
-    def kpi_cards(slide, items: List[Tuple[str, str]], x, y, w, h):
-        gap = THEME["spacing"]["md"]
-        n = min(4, max(1, len(items)))
-        cell_w = (w - gap * (n - 1)) / n
-        for i in range(n):
-            label, value = items[i] if i < len(items) else ("", "-")
-            cx = x + i * (cell_w + gap)
-            card(slide, cx, y, cell_w, h)
-            rect(slide, cx, y, 0.06, h, fill=THEME["colors"]["red"], line=THEME["colors"]["red"], lw=0)
-            add_textbox(
-                slide,
-                cx + 0.16,
-                y + 0.12,
-                cell_w - 0.26,
-                0.32,
-                label,
-                size=9.5,
-                bold=True,
-                color=THEME["colors"]["muted"],
-                align=PP_ALIGN.LEFT,
-                font_name=THEME["font"],
-            )
-            add_textbox(
-                slide,
-                cx + 0.16,
-                y + 0.42,
-                cell_w - 0.26,
-                h - 0.54,
-                value,
-                size=THEME["sizes"]["kpi"],
-                bold=True,
-                color=THEME["colors"]["charcoal"],
-                align=PP_ALIGN.LEFT,
-                font_name=THEME["font"],
-            )
-
-    def info_list(slide, title: str, rows: List[Tuple[str, str]], x, y, w, h):
-        card(slide, x, y, w, h, fill=THEME["colors"]["surface"], line=THEME["colors"]["line"])
+    def draw_section_label(slide, text: str, x: float, y: float, w: float, h: float):
         add_textbox(
             slide,
-            x + 0.16,
-            y + 0.10,
-            w - 0.32,
-            0.26,
-            title,
-            size=11.0,
+            x,
+            y,
+            w,
+            h,
+            (text or "").upper(),
+            size=8.8,
             bold=True,
-            color=THEME["colors"]["charcoal"],
+            color=THEME["colors"]["muted"],
+            align=PP_ALIGN.LEFT,
+            v_anchor=MSO_ANCHOR.MIDDLE,
             font_name=THEME["font"],
         )
-        inner_y = y + 0.42
-        row_h = (h - 0.54) / max(1, len(rows))
-        for i, (label, value) in enumerate(rows):
-            ry = inner_y + i * row_h
-            rect(slide, x + 0.12, ry, w - 0.24, row_h - 0.04, fill=THEME["colors"]["soft"], line=THEME["colors"]["line"], lw=0.5)
-            add_textbox(slide, x + 0.18, ry + 0.02, w * 0.55, row_h - 0.06, label, size=9.4, color=THEME["colors"]["muted"], font_name=THEME["font"])
-            add_textbox(slide, x + w * 0.56, ry + 0.02, w * 0.38, row_h - 0.06, value, size=10.2, bold=True, color=THEME["colors"]["charcoal"], align=PP_ALIGN.RIGHT, font_name=THEME["font"])
 
-    def kpi_grid(slide, items: List[Tuple[str, str]], x, y, w, h, cols: int = 3):
+    def draw_footer_minimal(slide, page_no: int, project_name: Optional[str] = None):
+        label = f"{project_name} · {page_no}" if project_name else f"Seite {page_no}"
+        add_textbox(
+            slide,
+            GRID_MARGIN,
+            H - 0.42,
+            W - 2 * GRID_MARGIN,
+            0.22,
+            label,
+            size=8.6,
+            color=THEME["colors"]["muted"],
+            align=PP_ALIGN.RIGHT,
+            v_anchor=MSO_ANCHOR.MIDDLE,
+            font_name=THEME["font"],
+        )
+
+    def add_bottom_gradient(slide, x: float, y: float, w: float, h: float):
+        steps = 6
+        for i in range(steps):
+            seg_h = h / steps
+            seg_y = y + (i * seg_h)
+            box = rect(
+                slide,
+                x,
+                seg_y,
+                w,
+                seg_h,
+                fill=THEME["colors"]["charcoal"],
+                line=THEME["colors"]["charcoal"],
+                lw=0,
+            )
+            alpha = 0.05 + (i * 0.08)
+            _set_shape_fill_transparency(box, alpha=alpha)
+
+    def draw_image_hero(slide, img, x, y, w, h, overlay: bool = False):
+        add_picture(
+            slide,
+            img,
+            x,
+            y,
+            w,
+            h,
+            placeholder_text="Kein Bild verfügbar.",
+            placeholder_color=THEME["colors"]["muted"],
+        )
+        if overlay:
+            add_bottom_gradient(slide, x, y + (h * 0.45), w, h * 0.55)
+
+    def draw_kpi_cards(slide, kpis: List[Tuple[str, str]], x, y, w, h, cols: int = 3):
         gap = THEME["spacing"]["md"]
         cols = max(2, min(3, cols))
-        rows = int(math.ceil(len(items) / cols)) if items else 1
+        rowsN = int(math.ceil(len(kpis) / cols)) if kpis else 1
         cell_w = (w - gap * (cols - 1)) / cols
-        cell_h = (h - gap * (rows - 1)) / rows
-        for i in range(max(1, len(items))):
-            label, value = items[i] if i < len(items) else ("", "—")
+        cell_h = (h - gap * (rowsN - 1)) / rowsN
+
+        for i in range(max(1, len(kpis))):
+            label, value = kpis[i] if i < len(kpis) else ("", "—")
             r = i // cols
             c = i % cols
             cx = x + c * (cell_w + gap)
             cy = y + r * (cell_h + gap)
+
             card(slide, cx, cy, cell_w, cell_h)
-            rect(slide, cx, cy, 0.06, cell_h, fill=THEME["colors"]["red"], line=THEME["colors"]["red"], lw=0)
             add_textbox(
                 slide,
-                cx + 0.18,
-                cy + 0.16,
-                cell_w - 0.30,
-                0.28,
+                cx + 0.16,
+                cy + 0.14,
+                cell_w - 0.32,
+                0.26,
                 label,
-                size=9.2,
+                size=8.8,
                 bold=True,
                 color=THEME["colors"]["muted"],
                 font_name=THEME["font"],
             )
             add_textbox(
                 slide,
-                cx + 0.18,
-                cy + 0.46,
-                cell_w - 0.30,
-                cell_h - 0.60,
+                cx + 0.16,
+                cy + 0.44,
+                cell_w - 0.32,
+                cell_h - 0.56,
                 value,
                 size=THEME["sizes"]["kpi"],
                 bold=True,
@@ -2367,34 +2036,36 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 font_name=THEME["font"],
             )
 
-    def highlight_cards(slide, items: List[Tuple[str, str]], x, y, w, h, cols: int = 3):
+    def draw_cards_grid(slide, cards_data: List[Tuple[str, str]], x, y, w, h, cols: int = 3):
         gap = THEME["spacing"]["md"]
         cols = max(2, min(3, cols))
-        rows = int(math.ceil(len(items) / cols)) if items else 1
+        rowsN = int(math.ceil(len(cards_data) / cols)) if cards_data else 1
         cell_w = (w - gap * (cols - 1)) / cols
-        cell_h = (h - gap * (rows - 1)) / rows
-        for i in range(max(1, len(items))):
-            title, body = items[i] if i < len(items) else ("", "")
+        cell_h = (h - gap * (rowsN - 1)) / rowsN
+
+        for i in range(max(1, len(cards_data))):
+            title, body = cards_data[i] if i < len(cards_data) else ("", "")
             r = i // cols
             c = i % cols
             cx = x + c * (cell_w + gap)
             cy = y + r * (cell_h + gap)
+
             card(slide, cx, cy, cell_w, cell_h)
-            icon_size = 0.28
-            icon_x = cx + 0.18
-            icon_y = cy + 0.18
-            circle = slide.shapes.add_shape(MSO_SHAPE.OVAL, Inches(icon_x), Inches(icon_y), Inches(icon_size), Inches(icon_size))
-            circle.fill.solid()
-            circle.fill.fore_color.rgb = THEME["colors"]["surface"]
-            circle.line.color.rgb = THEME["colors"]["red"]
-            circle.line.width = Pt(1.2)
-            rect(slide, icon_x + icon_size + 0.08, icon_y + 0.12, 0.28, 0.04, fill=THEME["colors"]["red"], line=THEME["colors"]["red"], lw=0)
+
+            dot = slide.shapes.add_shape(
+                MSO_SHAPE.OVAL, Inches(cx + 0.16), Inches(cy + 0.16), Inches(0.14), Inches(0.14)
+            )
+            dot.fill.solid()
+            dot.fill.fore_color.rgb = THEME["colors"]["surface"]
+            dot.line.color.rgb = THEME["colors"]["red"]
+            dot.line.width = Pt(1.2)
+
             add_textbox(
                 slide,
-                cx + 0.18,
-                cy + 0.56,
-                cell_w - 0.36,
-                0.30,
+                cx + 0.36,
+                cy + 0.10,
+                cell_w - 0.52,
+                0.34,
                 title,
                 size=10.2,
                 bold=True,
@@ -2403,10 +2074,10 @@ def build_pptx() -> Tuple[BytesIO, str]:
             )
             add_text_autofit(
                 slide,
-                cx + 0.18,
-                cy + 0.88,
-                cell_w - 0.36,
-                cell_h - 1.02,
+                cx + 0.16,
+                cy + 0.50,
+                cell_w - 0.32,
+                cell_h - 0.66,
                 body,
                 start_size=9.2,
                 min_size=7.2,
@@ -2416,30 +2087,105 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 font_name=THEME["font"],
             )
 
-    def draw_poi_list(slide, pois: List[Dict], x, y, w, h):
-        card(slide, x, y, w, h, fill=THEME["colors"]["surface"], line=THEME["colors"]["line"])
-        items = (pois or [])[:6]
+    def draw_chips(slide, items: List[str], x: float, y: float, w: float, h: float):
         if not items:
-            add_textbox(slide, x + 0.12, y + 0.12, w - 0.24, h - 0.24, "Keine Standorte gefunden", size=10.0, color=THEME["colors"]["muted"], align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE, font_name=THEME["font"])
             return
-        row_h = (h - 0.24) / len(items)
+        gap = 0.10
+        chip_h = 0.34
+        cur_x = x
+        cur_y = y
+        for item in items:
+            label = trim_to_sentence(item, 24)
+            chip_w = min(w, 0.22 + (len(label) * 0.09))
+            if cur_x + chip_w > x + w:
+                cur_x = x
+                cur_y += chip_h + gap
+                if cur_y + chip_h > y + h:
+                    break
+            card(slide, cur_x, cur_y, chip_w, chip_h, fill=THEME["colors"]["soft"], line=THEME["colors"]["line"], lw=0.6)
+            add_textbox(
+                slide,
+                cur_x + 0.10,
+                cur_y + 0.06,
+                chip_w - 0.20,
+                chip_h - 0.12,
+                label,
+                size=8.6,
+                bold=True,
+                color=THEME["colors"]["charcoal"],
+                font_name=THEME["font"],
+            )
+            cur_x += chip_w + gap
+
+    def draw_distance_list(slide, items: List[Dict], x: float, y: float, w: float, h: float):
+        items = (items or [])[:6]
+        if not items:
+            card(slide, x, y, w, h)
+            add_textbox(
+                slide,
+                x + 0.16,
+                y + 0.16,
+                w - 0.32,
+                h - 0.32,
+                "Keine Standorte gefunden",
+                size=10.0,
+                color=THEME["colors"]["muted"],
+                align=PP_ALIGN.CENTER,
+                v_anchor=MSO_ANCHOR.MIDDLE,
+                font_name=THEME["font"],
+            )
+            return
+
+        colsN = 2 if len(items) > 3 else 1
+        rowsN = int(math.ceil(len(items) / colsN))
+        gap = 0.12
+        cell_w = (w - gap * (colsN - 1)) / colsN
+        cell_h = (h - gap * (rowsN - 1)) / rowsN
+
         for idx, p in enumerate(items, start=1):
-            ry = y + 0.08 + (idx - 1) * row_h
-            rect(slide, x + 0.08, ry, w - 0.16, row_h - 0.08, fill=THEME["colors"]["soft"], line=THEME["colors"]["line"], lw=0.4)
-            rect(slide, x + 0.08, ry, 0.18, row_h - 0.08, fill=THEME["colors"]["red"], line=THEME["colors"]["red"], lw=0)
-            add_textbox(slide, x + 0.08, ry, 0.18, row_h - 0.08, str(idx), size=9.2, bold=True, color=RGBColor(255, 255, 255), align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE, font_name=THEME["font"])
-            name = clip_text((p.get("name") or "").strip() or "-", 36)
-            label = clip_text((p.get("label") or "").strip(), 28)
+            r = (idx - 1) // colsN
+            c = (idx - 1) % colsN
+            cx = x + c * (cell_w + gap)
+            cy = y + r * (cell_h + gap)
+
+            card(slide, cx, cy, cell_w, cell_h, fill=THEME["colors"]["surface"], line=THEME["colors"]["line"], lw=0.8)
+
+            badge = slide.shapes.add_shape(
+                MSO_SHAPE.OVAL, Inches(cx + 0.16), Inches(cy + 0.16), Inches(0.28), Inches(0.28)
+            )
+            badge.fill.solid()
+            badge.fill.fore_color.rgb = THEME["colors"]["surface"]
+            badge.line.color.rgb = THEME["colors"]["red"]
+            badge.line.width = Pt(1.1)
+
+            add_textbox(
+                slide,
+                cx + 0.16,
+                cy + 0.16,
+                0.28,
+                0.28,
+                str(idx),
+                size=9.2,
+                bold=True,
+                color=THEME["colors"]["charcoal"],
+                align=PP_ALIGN.CENTER,
+                v_anchor=MSO_ANCHOR.MIDDLE,
+                font_name=THEME["font"],
+            )
+
+            name = trim_to_sentence((p.get("name") or "").strip() or "—", 48)
+            label = trim_to_sentence((p.get("label") or "").strip(), 30)
             dist = dist_fmt(p.get("distance_m"))
+
             add_text_autofit_compact(
                 slide,
-                x + 0.32,
-                ry + 0.02,
-                w - 0.64,
-                row_h * 0.55,
+                cx + 0.52,
+                cy + 0.10,
+                cell_w - 0.68,
+                cell_h * 0.45,
                 name,
-                start_size=9.0,
-                min_size=6.8,
+                start_size=9.2,
+                min_size=7.0,
                 color=THEME["colors"]["charcoal"],
                 bold=True,
                 align=PP_ALIGN.LEFT,
@@ -2447,37 +2193,42 @@ def build_pptx() -> Tuple[BytesIO, str]:
             )
             add_text_autofit_compact(
                 slide,
-                x + 0.32,
-                ry + row_h * 0.48,
-                w - 0.64,
-                row_h * 0.42,
-                label,
-                start_size=8.2,
-                min_size=6.4,
+                cx + 0.52,
+                cy + cell_h * 0.48,
+                cell_w - 0.68,
+                cell_h * 0.30,
+                label or "—",
+                start_size=8.0,
+                min_size=6.6,
                 color=THEME["colors"]["muted"],
                 align=PP_ALIGN.LEFT,
                 font_name=THEME["font"],
             )
             add_text_autofit_compact(
                 slide,
-                x + w - 0.55,
-                ry + 0.02,
-                0.45,
-                row_h * 0.55,
-                dist,
-                start_size=8.6,
-                min_size=6.4,
+                cx + 0.52,
+                cy + cell_h * 0.72,
+                cell_w - 0.68,
+                cell_h * 0.24,
+                dist or "—",
+                start_size=8.2,
+                min_size=6.6,
                 color=THEME["colors"]["charcoal"],
-                align=PP_ALIGN.RIGHT,
+                align=PP_ALIGN.LEFT,
                 font_name=THEME["font"],
             )
+
+    # ---- Assets / Dates ----
+    logo_png = build_logo_png()
+    nowb = datetime.now(ZoneInfo("Europe/Berlin"))
+    stand_val = nowb.strftime("%d.%m.%Y")
 
     # ---- Inputs / session values ----
     deckbild = st.session_state.get("deckbild", None)
     visu_imgs = st.session_state.get("visu_imgs", [])
     flurkarte = st.session_state.get("flurkarte", None)
     bauten_imgs = st.session_state.get("bauten_imgs", [])
-    floorplans = st.session_state.get("floorplans", [])
+    floorplans = st.session_state.get("floorplans", [])  # optional: falls du später nutzen willst
 
     deck_buf = image_fill_box_no_round(deckbild, 3200, 2100) if deckbild else None
     visu_list_uploads = uniq_by_content([u for u in (visu_imgs or []) if u])
@@ -2487,28 +2238,44 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     # Totals aus Step 2
     rows_table, totals = build_table_rows_kurzeln()
-    sum_bgf = float(totals["sum_bgf"] or 0.0)
-    sum_nf = float(totals["sum_nf"] or 0.0)
-    total_month = float(totals["sum_nm_month"] or 0.0)
-    total_year = float(totals["sum_nme"] or 0.0)
+    sum_bgf = float(totals.get("sum_bgf") or 0.0)
+    sum_nf = float(totals.get("sum_nf") or 0.0)
+    total_month = float(totals.get("sum_nm_month") or 0.0)
+    total_year = float(totals.get("sum_nme") or 0.0)
     footnote_free = (st.session_state.get("free_footnote") or "").strip()
 
+    # Vorhabensbeschreibung (AI) – robust
     try:
         desc_text = build_project_description_text_kurzeln()
     except Exception:
         desc_text = ""
-    summary_text = trim_to_sentence(desc_text.replace("\n", " "), 520)
+    summary_text = trim_to_sentence((desc_text or "").replace("\n", " "), 520)
 
     project_status = st.session_state.get("project_status", "Neubauprojekt")
     is_bestand = project_status == "Bestandsprojekt"
-    map3d_img = None
 
+    # Karten
+    map3d_img = None
     try:
         lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
         macro_pois = pick_pois_for_macro(lat, lng)
         micro_pois = pick_pois_for_micro(lat, lng)
-        macro_map = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.macro_zoom), pois=macro_pois, show_distances=bool(st.session_state.macro_show_markers))
-        micro_map = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
+
+        macro_map = try_build_map_with_fallback(
+            lat,
+            lng,
+            zoom=int(st.session_state.macro_zoom),
+            pois=macro_pois,
+            show_distances=bool(st.session_state.macro_show_markers),
+        )
+        micro_map = try_build_map_with_fallback(
+            lat,
+            lng,
+            zoom=int(st.session_state.micro_zoom),
+            pois=micro_pois,
+            show_distances=bool(st.session_state.micro_show_markers),
+        )
+
         if is_bestand:
             try:
                 map3d_img = mapbox_static_image_3d(
@@ -2533,140 +2300,150 @@ def build_pptx() -> Tuple[BytesIO, str]:
         if is_bestand:
             map3d_img = _make_map_placeholder_png("3D-Karte aktuell nicht verfügbar.", w=1600, h=900)
 
+    # Makro/Mikro Texte (AI) – robust
+    macro_prompt = (
+        f"Erstelle einen bankentauglichen Zusatztext zur Makrolage (120-170 Wörter) "
+        f"für {st.session_state.street_full}, {st.session_state.city}. "
+        f"Fokus: Einbindung in Stadt/Region, überregionale Anbindung (Straße/Schiene), Umfeld. Keine erfundenen Zahlen."
+    )
+    micro_prompt = (
+        f"Erstelle einen bankentauglichen Zusatztext zur Mikrolage (120-170 Wörter) "
+        f"für {st.session_state.street_full}, {st.session_state.city} ({st.session_state.district}). "
+        f"Fokus: Nahversorgung, ÖPNV, Umfeld, Nutzungsqualität. Keine erfundenen Zahlen."
+    )
+    try:
+        macro_text = sanitize_ai(ai_text(macro_prompt), max_chars=1200)
+    except Exception:
+        macro_text = ""
+    try:
+        micro_text = sanitize_ai(ai_text(micro_prompt), max_chars=1200)
+    except Exception:
+        micro_text = ""
+
     # ---------------------------------------------------------
     # Slide 1 - Cover
     # ---------------------------------------------------------
     s1 = prs.slides.add_slide(prs.slide_layouts[6])
+
     if deck_buf:
-        add_picture(s1, deck_buf, 0, 0, W, H)
+        draw_image_hero(s1, deck_buf, 0, 0, W, H, overlay=True)
     else:
         set_bg(s1, THEME["colors"]["bg"])
+        card(s1, GRID_MARGIN, 1.20, W - 2 * GRID_MARGIN, 4.80, fill=THEME["colors"]["surface"], line=THEME["colors"]["line"])
 
-    add_exclamation(s1, W * 0.90, H * 0.18, H * 0.28, THEME["colors"]["red"], opacity=0.08)
+    deco = rect(s1, W - 0.90, 0.80, 0.05, H - 1.60, fill=THEME["colors"]["red"], line=THEME["colors"]["red"], lw=0)
+    _set_shape_fill_transparency(deco, alpha=0.12)
 
-    panel_x, panel_w = col(1, 6)
-    panel_y = 1.05
-    panel_h = 4.90
+    if logo_png:
+        add_logo(s1, logo_png, slide_w=W, x_override=GRID_MARGIN, y_override=0.35, w_override=1.40, h_override=0.50)
 
-    panel = rect(s1, panel_x, panel_y, panel_w, panel_h, fill=THEME["colors"]["surface"], line=THEME["colors"]["surface"], lw=0)
-    _set_shape_fill_transparency(panel, alpha=0.08)
+    cover_title = trim_to_sentence(safe_text(st.session_state.projektart), 64)
+    cover_address = trim_to_sentence(safe_text(st.session_state.street_full), 58)
+    cover_location = format_location(st.session_state.district, st.session_state.city)
 
     add_textbox(
         s1,
-        panel_x + 0.30,
-        panel_y + 0.30,
-        panel_w - 0.60,
-        0.36,
-        "EXPOSÉ",
-        size=9.6,
+        GRID_MARGIN,
+        H - 2.60,
+        W - 2 * GRID_MARGIN,
+        0.90,
+        cover_title,
+        size=THEME["sizes"]["h1"],
         bold=True,
-        color=THEME["colors"]["red"],
+        color=THEME["colors"]["surface"] if deck_buf else THEME["colors"]["charcoal"],
         font_name=THEME["font"],
     )
     add_textbox(
         s1,
-        panel_x + 0.30,
-        panel_y + 0.70,
-        panel_w - 0.60,
-        1.10,
-        st.session_state.projektart,
-        size=THEME["sizes"]["h1"],
+        GRID_MARGIN,
+        H - 1.70,
+        W - 2 * GRID_MARGIN,
+        0.40,
+        cover_address,
+        size=THEME["sizes"]["h3"],
+        bold=True,
+        color=THEME["colors"]["surface"] if deck_buf else THEME["colors"]["ink"],
+        font_name=THEME["font"],
+    )
+    add_textbox(
+        s1,
+        GRID_MARGIN,
+        H - 1.20,
+        W - 2 * GRID_MARGIN,
+        0.30,
+        cover_location,
+        size=THEME["sizes"]["meta"],
+        color=THEME["colors"]["surface"] if deck_buf else THEME["colors"]["muted"],
+        font_name=THEME["font"],
+    )
+    add_textbox(
+        s1,
+        GRID_MARGIN,
+        H - 0.86,
+        W - 2 * GRID_MARGIN,
+        0.24,
+        f"Stand: {stand_val}",
+        size=THEME["sizes"]["meta"],
+        color=THEME["colors"]["surface"] if deck_buf else THEME["colors"]["muted"],
+        font_name=THEME["font"],
+    )
+
+    # ---------------------------------------------------------
+    # Slide 2 - Vorhabensbeschreibung
+    # ---------------------------------------------------------
+    page_no = 2
+    s2 = prs.slides.add_slide(prs.slide_layouts[6])
+    set_bg(s2, THEME["colors"]["bg"])
+
+    left_x, left_w = col(1, 4)
+    right_x, right_w = col(5, 8)
+
+    draw_section_label(s2, "Vorhabensbeschreibung", left_x, 0.80, left_w, 0.30)
+    add_textbox(
+        s2,
+        left_x,
+        1.12,
+        left_w,
+        0.70,
+        "Vorhabensbeschreibung",
+        size=THEME["sizes"]["h2"],
         bold=True,
         color=THEME["colors"]["charcoal"],
         font_name=THEME["font"],
     )
-    add_textbox(
-        s1,
-        panel_x + 0.30,
-        panel_y + 1.90,
-        panel_w - 0.60,
-        0.44,
-        st.session_state.street_full,
-        size=THEME["sizes"]["h3"],
-        bold=True,
-        color=THEME["colors"]["ink"],
-        font_name=THEME["font"],
-    )
-    add_textbox(
-        s1,
-        panel_x + 0.30,
-        panel_y + 2.38,
-        panel_w - 0.60,
-        0.30,
-        f"{st.session_state.district} • {st.session_state.city}",
-        size=THEME["sizes"]["meta"],
-        color=THEME["colors"]["muted"],
-        font_name=THEME["font"],
-    )
-    add_textbox(
-        s1,
-        panel_x + 0.30,
-        panel_y + 2.72,
-        panel_w - 0.60,
-        0.28,
-        f"Stand: {stand_val}",
-        size=THEME["sizes"]["meta"],
-        color=THEME["colors"]["muted"],
-        font_name=THEME["font"],
-    )
 
-    add_logo(s1, logo_png, slide_w=W, x_override=W - GRID_MARGIN - 1.80, y_override=0.25, w_override=1.80, h_override=0.60)
-
-    # ---------------------------------------------------------
-    # Slide 2 - Executive Summary
-    # ---------------------------------------------------------
-    s2 = prs.slides.add_slide(prs.slide_layouts[6])
-    slide_base(s2, "Executive Summary", f"{st.session_state.city} • {st.session_state.street_full}", label="ÜBERBLICK")
-
-    left_x, left_w = col(1, 7)
-    right_x, right_w = col(8, 5)
-
-    card(s2, left_x, 1.45, left_w, 3.10)
+    card(s2, right_x, 0.95, right_w, 5.80)
+    desc_body = trim_to_sentence(summary_text or "—", 820)
     add_text_autofit(
         s2,
-        left_x + 0.18,
-        1.55,
-        left_w - 0.36,
-        2.80,
-        summary_text,
+        right_x + 0.28,
+        1.10,
+        right_w - 0.56,
+        5.40,
+        desc_body,
         start_size=11.0,
-        min_size=8.2,
+        min_size=8.0,
         color=THEME["colors"]["charcoal"],
         align=PP_ALIGN.JUSTIFY,
         v_anchor=MSO_ANCHOR.MIDDLE,
         font_name=THEME["font"],
     )
-
-    hero_img = deck_buf or (image_fill_box_no_round(all_visus[0], 3200, 2100) if all_visus else None)
-    add_image(s2, hero_img, right_x, 1.45, right_w, 3.10)
-
-    kpi_cards(
-        s2,
-        [
-            ("BGF gesamt", area(sum_bgf, 0) if sum_bgf else "-"),
-            ("Nutzfläche", area(sum_nf, 0) if sum_nf else "-"),
-            ("NM / Monat", euro(total_month, 0) if total_month else "-"),
-            ("NME p.a.", euro(total_year, 0) if total_year else "-"),
-        ],
-        x=GRID_MARGIN,
-        y=4.85,
-        w=W - 2 * GRID_MARGIN,
-        h=1.40,
-    )
+    draw_footer_minimal(s2, page_no, st.session_state.projektart)
+    page_no += 1
 
     # ---------------------------------------------------------
-    # Slide 3 - Eckdaten
+    # Slide 3 - Eckdaten / Key Facts
     # ---------------------------------------------------------
     s3 = prs.slides.add_slide(prs.slide_layouts[6])
-    slide_base(s3, "Key Facts", f"{st.session_state.city} • {st.session_state.street_full}", label="ECKDATEN")
+    draw_header_minimal(s3, "Eckdaten / Key Facts", f"{st.session_state.city} · {st.session_state.street_full}")
 
     grz = safe_div(float(st.session_state.site_coverage_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0)) if float(st.session_state.site_area_m2 or 0.0) else 0.0
     gfz = safe_div(float(st.session_state.gross_floor_area_m2 or 0.0), float(st.session_state.site_area_m2 or 0.0)) if float(st.session_state.site_area_m2 or 0.0) else 0.0
 
     facts_cards = [
-        ("Adresse", clip_text(f"{st.session_state.street_full}, {st.session_state.city}", 36)),
-        ("Projektart", clip_text(st.session_state.projektart, 30)),
-        ("Status", project_status),
+        ("Projektart", trim_to_sentence(st.session_state.projektart, 28)),
+        ("Status", safe_text(project_status)),
+        ("Adresse", trim_to_sentence(f"{st.session_state.street_full}, {st.session_state.city}", 30)),
         ("Grundstück", area(float(st.session_state.site_area_m2 or 0.0), 0) if float(st.session_state.site_area_m2 or 0.0) else "—"),
         ("BGF gesamt", area(sum_bgf, 0) if sum_bgf else "—"),
         ("Nutzfläche", area(sum_nf, 0) if sum_nf else "—"),
@@ -2677,26 +2454,32 @@ def build_pptx() -> Tuple[BytesIO, str]:
         ("Positionen", str(max(0, len(rows_table) - 2))),
     ]
 
-    kpi_grid(
+    draw_kpi_cards(
         s3,
         facts_cards,
         x=GRID_MARGIN,
-        y=1.45,
+        y=1.70,
         w=W - 2 * GRID_MARGIN,
-        h=5.65,
+        h=4.65,
         cols=3,
     )
 
+    units_map = {u["id"]: u["label"] for u in UNIT_PRESETS}
+    unit_labels = [units_map.get(uid, uid) for uid in (st.session_state.active_units or []) if uid in units_map]
+    if unit_labels:
+        draw_section_label(s3, "Nutzungsmix", GRID_MARGIN, 6.55, W - 2 * GRID_MARGIN, 0.24)
+        draw_chips(s3, unit_labels, GRID_MARGIN, 6.80, W - 2 * GRID_MARGIN, 0.55)
+
     if footnote_free:
-        card(s3, GRID_MARGIN, 7.00, W - 2 * GRID_MARGIN, 0.30)
+        card(s3, GRID_MARGIN, 7.02, W - 2 * GRID_MARGIN, 0.32)
         add_textbox(
             s3,
-            GRID_MARGIN + 0.14,
-            7.02,
-            W - 2 * GRID_MARGIN - 0.28,
-            0.26,
-            trim_to_sentence(footnote_free, 160),
-            size=9.0,
+            GRID_MARGIN + 0.16,
+            7.05,
+            W - 2 * GRID_MARGIN - 0.32,
+            0.24,
+            trim_to_sentence(footnote_free, 180),
+            size=8.8,
             color=THEME["colors"]["muted"],
             align=PP_ALIGN.LEFT,
             v_anchor=MSO_ANCHOR.MIDDLE,
@@ -2704,148 +2487,131 @@ def build_pptx() -> Tuple[BytesIO, str]:
             font_name=THEME["font"],
         )
 
+    draw_footer_minimal(s3, page_no, st.session_state.projektart)
+    page_no += 1
+
     # ---------------------------------------------------------
-    # Slide 4 - Makrolage
+    # Slide 4 - Mikrolage
     # ---------------------------------------------------------
     s4 = prs.slides.add_slide(prs.slide_layouts[6])
-    slide_base(s4, "Makrolage / Analyse", f"{st.session_state.city} • {st.session_state.street_full}", label="LAGE")
+    set_bg(s4, THEME["colors"]["bg"])
+    draw_section_label(s4, "Mikrolage", GRID_MARGIN, 0.60, W - 2 * GRID_MARGIN, 0.24)
 
-    left_x, left_w = col(1, 4)
-    right_x, right_w = col(5, 8)
+    img_x, img_w = col(1, 8)
+    list_x, list_w = col(9, 4)
 
-    macro_prompt = (
-        f"Erstelle einen bankentauglichen Zusatztext zur Makrolage (120-170 Wörter) "
-        f"für {st.session_state.street_full}, {st.session_state.city}. "
-        f"Fokus: Einbindung in Stadt/Region, überregionale Anbindung (Straße/Schiene), Umfeld. Keine erfundenen Zahlen."
-    )
-    try:
-        macro_text = sanitize_ai(ai_text(macro_prompt), max_chars=1500)
-    except Exception:
-        macro_text = ""
+    draw_image_hero(s4, micro_map, img_x, 1.05, img_w, 5.90, overlay=False)
 
-    card(s4, left_x, 1.45, left_w, 2.85)
+    card(s4, list_x, 1.05, list_w, 1.70)
     add_text_autofit(
         s4,
-        left_x + 0.16,
-        1.58,
-        left_w - 0.32,
-        2.55,
-        macro_text,
-        start_size=9.8,
-        min_size=7.2,
+        list_x + 0.18,
+        1.18,
+        list_w - 0.36,
+        1.40,
+        trim_to_sentence(micro_text or "—", 460),
+        start_size=9.0,
+        min_size=7.0,
         color=THEME["colors"]["charcoal"],
-        align=PP_ALIGN.JUSTIFY,
+        align=PP_ALIGN.LEFT,
         v_anchor=MSO_ANCHOR.MIDDLE,
         font_name=THEME["font"],
     )
-
-    draw_poi_list(s4, macro_pois, left_x, 4.45, left_w, 2.75)
-    add_image(s4, macro_map, right_x, 1.45, right_w, 5.75)
+    draw_distance_list(s4, micro_pois, list_x, 2.90, list_w, 4.05)
+    draw_footer_minimal(s4, page_no, st.session_state.projektart)
+    page_no += 1
 
     # ---------------------------------------------------------
-    # Slide 5 - Mikrolage
+    # Slide 5 - Makrolage
     # ---------------------------------------------------------
     s5 = prs.slides.add_slide(prs.slide_layouts[6])
-    slide_base(s5, "Mikrolage / Analyse", f"{st.session_state.city} • {st.session_state.street_full}", label="LAGE")
+    set_bg(s5, THEME["colors"]["bg"])
+    draw_section_label(s5, "Makrolage", GRID_MARGIN, 0.60, W - 2 * GRID_MARGIN, 0.24)
 
-    micro_prompt = (
-        f"Erstelle einen bankentauglichen Zusatztext zur Mikrolage (120-170 Wörter) "
-        f"für {st.session_state.street_full}, {st.session_state.city} ({st.session_state.district}). "
-        f"Fokus: Nahversorgung, ÖPNV, Umfeld, Nutzungsqualität. Keine erfundenen Zahlen."
-    )
-    try:
-        micro_text = sanitize_ai(ai_text(micro_prompt), max_chars=1500)
-    except Exception:
-        micro_text = ""
+    draw_image_hero(s5, macro_map, img_x, 1.05, img_w, 5.90, overlay=False)
 
-    card(s5, left_x, 1.45, left_w, 2.85)
+    card(s5, list_x, 1.05, list_w, 1.70)
     add_text_autofit(
         s5,
-        left_x + 0.16,
-        1.58,
-        left_w - 0.32,
-        2.55,
-        micro_text,
-        start_size=9.8,
-        min_size=7.2,
+        list_x + 0.18,
+        1.18,
+        list_w - 0.36,
+        1.40,
+        trim_to_sentence(macro_text or "—", 460),
+        start_size=9.0,
+        min_size=7.0,
         color=THEME["colors"]["charcoal"],
-        align=PP_ALIGN.JUSTIFY,
+        align=PP_ALIGN.LEFT,
         v_anchor=MSO_ANCHOR.MIDDLE,
         font_name=THEME["font"],
     )
-
-    draw_poi_list(s5, micro_pois, left_x, 4.45, left_w, 2.75)
-    add_image(s5, micro_map, right_x, 1.45, right_w, 5.75)
+    draw_distance_list(s5, macro_pois, list_x, 2.90, list_w, 4.05)
+    draw_footer_minimal(s5, page_no, st.session_state.projektart)
+    page_no += 1
 
     # ---------------------------------------------------------
-    # Optional Slide - Bestand 3D Kontext (Mapbox)
+    # Optional Slide - Bestand 3D Umgebung
     # ---------------------------------------------------------
     if is_bestand and map3d_img:
         s3d = prs.slides.add_slide(prs.slide_layouts[6])
-        slide_base(s3d, "Bestand – 3D Kontext", f"{st.session_state.city} • {st.session_state.street_full}", label="BESTAND")
-        add_image(s3d, map3d_img, GRID_MARGIN, 1.45, W - 2 * GRID_MARGIN, 5.70)
-
-        card(s3d, GRID_MARGIN, 6.95, W - 2 * GRID_MARGIN, 0.40)
-        add_textbox(
-            s3d,
-            GRID_MARGIN + 0.16,
-            6.98,
-            W - 2 * GRID_MARGIN - 0.32,
-            0.32,
-            "3D-Kontextansicht basierend auf Mapbox Static Images. Perspektive und Zoom sind für die Objektwahrnehmung optimiert.",
-            size=9.0,
-            color=THEME["colors"]["muted"],
-            align=PP_ALIGN.LEFT,
-            v_anchor=MSO_ANCHOR.MIDDLE,
-            font_name=THEME["font"],
-        )
+        draw_header_minimal(s3d, "3D Umgebung", f"{st.session_state.city} · {st.session_state.street_full}")
+        draw_image_hero(s3d, map3d_img, GRID_MARGIN, 1.55, W - 2 * GRID_MARGIN, 5.40, overlay=False)
+        draw_footer_minimal(s3d, page_no, st.session_state.projektart)
+        page_no += 1
 
     # ---------------------------------------------------------
     # Optional Slide - Flurkarte
     # ---------------------------------------------------------
     if flurkarte:
         s_flur = prs.slides.add_slide(prs.slide_layouts[6])
-        slide_base(s_flur, "Aktuelle Flurkarte", f"{st.session_state.city} • {st.session_state.street_full}", label="KARTE")
+        draw_header_minimal(s_flur, "Flurkarte", f"{st.session_state.city} · {st.session_state.street_full}")
         pic = image_fill_box_no_round(flurkarte, 3600, 2200)
-        add_image(s_flur, pic, GRID_MARGIN, 1.45, W - 2 * GRID_MARGIN, 5.70)
+        draw_image_hero(s_flur, pic, GRID_MARGIN, 1.55, W - 2 * GRID_MARGIN, 5.40, overlay=False)
+        draw_footer_minimal(s_flur, page_no, st.session_state.projektart)
+        page_no += 1
+
     # =========================================================
     # Galleries
     # =========================================================
-    def gallery_construction(title_txt: str, uploads: List):
+    def gallery_construction(title_txt: str, uploads: List, start_index: int) -> int:
         if not uploads:
-            return
+            return start_index
+
         imgs = [u for u in uploads if u]
+        page_local = start_index
+
         while imgs:
             s = prs.slides.add_slide(prs.slide_layouts[6])
-            slide_base(s, title_txt, f"{st.session_state.city} • {st.session_state.projektart}", label="BILDERSERIE")
+            draw_header_minimal(s, title_txt, f"{st.session_state.city} · {st.session_state.projektart}")
 
             batch = imgs[:8]
             imgs = imgs[8:]
             n = len(batch)
 
-            x0, y0 = GRID_MARGIN, 1.45
-            area_w, area_h = W - 2 * GRID_MARGIN, 5.70
+            x0, y0 = GRID_MARGIN, 1.55
+            area_w, area_h = W - 2 * GRID_MARGIN, 5.40
             gapg = THEME["spacing"]["md"]
 
             if n <= 3:
-                cols, rowsN = n, 1
+                colsN, rowsN = n, 1
             elif n == 4:
-                cols, rowsN = 2, 2
+                colsN, rowsN = 2, 2
             elif n in (5, 6):
-                cols, rowsN = 3, 2
+                colsN, rowsN = 3, 2
             else:
-                cols, rowsN = 4, 2
+                colsN, rowsN = 4, 2
 
-            cell_w = (area_w - gapg * (cols - 1)) / cols
+            cell_w = (area_w - gapg * (colsN - 1)) / colsN
             cell_h = (area_h - gapg * (rowsN - 1)) / rowsN
 
             for i in range(n):
-                r = i // cols
-                c = i % cols
+                r = i // colsN
+                c = i % colsN
 
+                # letzte Reihe mittig ausrichten
                 if r == rowsN - 1:
-                    last_row_count = n - (cols * (rowsN - 1))
-                    shift = (((cols - last_row_count) * (cell_w + gapg)) / 2.0) if last_row_count < cols else 0.0
+                    last_row_count = n - (colsN * (rowsN - 1))
+                    shift = (((colsN - last_row_count) * (cell_w + gapg)) / 2.0) if last_row_count < colsN else 0.0
                 else:
                     shift = 0.0
 
@@ -2853,164 +2619,79 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 y = y0 + r * (cell_h + gapg)
 
                 pic = image_fill_box_no_round(batch[i], int(cell_w * 1000), int(cell_h * 1000))
-                add_image(s, pic, x, y, cell_w, cell_h)
+                card(s, x, y, cell_w, cell_h)
+                add_picture(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
-    def gallery_visuals_hero(title_txt: str, deck: Optional[BytesIO], uploads: List):
-        vis = []
+            draw_footer_minimal(s, page_local, st.session_state.projektart)
+            page_local += 1
+
+        return page_local
+
+    def gallery_visuals_hero(title_txt: str, deck: Optional[BytesIO], uploads: List, start_index: int) -> int:
+        vis: List = []
         if deck:
             vis.append(deck)
         for u in uploads or []:
             if u:
                 vis.append(u)
         if not vis:
-            return
+            return start_index
 
-        first_batch = True
+        page_local = start_index
         remaining = vis[:]
+
         while remaining:
             sN = prs.slides.add_slide(prs.slide_layouts[6])
-            slide_base(sN, title_txt, f"{st.session_state.city} • {st.session_state.projektart}", label="VISUALS")
+            draw_header_minimal(sN, title_txt, f"{st.session_state.city} · {st.session_state.projektart}")
 
             batch = remaining[:8]
             remaining = remaining[8:]
             n = len(batch)
 
-            x0b, y0b = GRID_MARGIN, 1.45
-            area_wb, area_hb = W - 2 * GRID_MARGIN, 5.70
+            x0b, y0b = GRID_MARGIN, 1.55
+            area_wb, area_hb = W - 2 * GRID_MARGIN, 5.40
             gapb = THEME["spacing"]["md"]
 
             if n <= 3:
-                cols, rowsN = n, 1
+                colsN, rowsN = n, 1
             elif n == 4:
-                cols, rowsN = 2, 2
+                colsN, rowsN = 2, 2
             elif n in (5, 6):
-                cols, rowsN = 3, 2
+                colsN, rowsN = 3, 2
             else:
-                cols, rowsN = 4, 2
+                colsN, rowsN = 4, 2
 
-            cell_w = (area_wb - gapb * (cols - 1)) / cols
+            cell_w = (area_wb - gapb * (colsN - 1)) / colsN
             cell_h = (area_hb - gapb * (rowsN - 1)) / rowsN
 
             for i in range(n):
-                r = i // cols
-                c = i % cols
+                r = i // colsN
+                c = i % colsN
                 x = x0b + c * (cell_w + gapb)
                 y = y0b + r * (cell_h + gapb)
 
-                inner_pad = 0.04 if (first_batch and i == 0) else 0.06
                 img = image_fill_box_no_round(batch[i], int(cell_w * 1000), int(cell_h * 1000))
-
                 card(sN, x, y, cell_w, cell_h)
-                add_picture(
-                    sN,
-                    img,
-                    x + inner_pad,
-                    y + inner_pad,
-                    cell_w - (inner_pad * 2),
-                    cell_h - (inner_pad * 2),
-                )
-            first_batch = False
+                add_picture(sN, img, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
+
+            draw_footer_minimal(sN, page_local, st.session_state.projektart)
+            page_local += 1
+
+        return page_local
+
+    slide_index = page_no
 
     if bauten_imgs:
         construction_title = (st.session_state.get("bautenstand_text") or "").strip()
         if not construction_title:
             construction_title = st.session_state.get("gallery_title_choice", "Bilder aktueller Bautenstand")
-        gallery_construction(construction_title, bauten_imgs)
+        slide_index = gallery_construction(construction_title, bauten_imgs, slide_index)
 
     if deck_buf or all_visus:
-        gallery_visuals_hero("Visualisierungen", deck_buf, all_visus)
+        slide_index = gallery_visuals_hero("Visualisierungen", deck_buf, all_visus, slide_index)
 
     # =========================================================
-    # Objekt / Bestand / Konzept
-    # =========================================================
-    s6 = prs.slides.add_slide(prs.slide_layouts[6])
-    slide_base(s6, "Objekt / Bestand / Konzept", f"{st.session_state.city} • {st.session_state.street_full}", label="OBJEKT")
-
-    hero_source = None
-    if bauten_imgs:
-        hero_source = image_fill_box_no_round(bauten_imgs[0], 3600, 2200)
-    elif deck_buf:
-        hero_source = deck_buf
-    elif all_visus:
-        hero_source = image_fill_box_no_round(all_visus[0], 3200, 2100)
-
-    hero_x, hero_w = col(1, 7)
-    sidebar_x, sidebar_w = col(8, 5)
-
-    add_image(s6, hero_source, hero_x, 1.45, hero_w, 4.25)
-    card(s6, hero_x, 5.85, hero_w, 1.15)
-    add_text_autofit(
-        s6,
-        hero_x + 0.18,
-        5.96,
-        hero_w - 0.36,
-        0.95,
-        desc_text,
-        start_size=9.2,
-        min_size=7.2,
-        color=THEME["colors"]["charcoal"],
-        align=PP_ALIGN.JUSTIFY,
-        v_anchor=MSO_ANCHOR.MIDDLE,
-        font_name=THEME["font"],
-    )
-
-    highlight_rows = [
-        ("BGF gesamt", area(sum_bgf, 0) if sum_bgf else "-"),
-        ("Nutzfläche", area(sum_nf, 0) if sum_nf else "-"),
-        ("NM / Monat", euro(total_month, 0) if total_month else "-"),
-        ("NME p.a.", euro(total_year, 0) if total_year else "-"),
-    ]
-    info_list(s6, "Kennzahlen", highlight_rows, sidebar_x, 1.45, sidebar_w, 5.55)
-
-    # =========================================================
-    # Grundrisse
-    # =========================================================
-    if floorplans:
-        for fp in floorplans:
-            s_fp = prs.slides.add_slide(prs.slide_layouts[6])
-            slide_base(s_fp, "Grundriss", f"{st.session_state.city} • {st.session_state.street_full}", label="GRUNDRISS")
-            pic = image_fill_box_no_round(fp, 3600, 2200)
-            add_image(s_fp, pic, GRID_MARGIN, 1.45, W - 2 * GRID_MARGIN, 5.70)
-
-    # =========================================================
-    # Investment Highlights
-    # =========================================================
-    s_hi = prs.slides.add_slide(prs.slide_layouts[6])
-    slide_base(s_hi, "Investment Highlights", f"{st.session_state.city} • {st.session_state.street_full}", label="HIGHLIGHTS")
-
-    highlights = [
-        ("Standortqualität", "Gefestigte Nachfrage, klare Einbindung in die Stadtstruktur und stabile Mikrolage."),
-        ("Nutzungskonzept", "Flexible Flächenzuschnitte und klar definierte Nutzungseinheiten für Investoren."),
-        ("Ertragsprofil", "Planbare Mieterträge auf Basis der eingegebenen Flächen- und Mietparameter."),
-        ("Flächenstruktur", "Effiziente BGF- und Nutzflächenrelationen mit nachvollziehbaren Kennzahlen."),
-        ("Bestandsqualität" if is_bestand else "Projektqualität", "Transparente Datenbasis, dokumentierte Projektstruktur und nachvollziehbare Annahmen."),
-        ("Marktfähigkeit", "Investorentaugliche Darstellung mit konsistentem Layout und belastbaren Eckdaten."),
-    ]
-
-    highlight_cards(
-        s_hi,
-        highlights,
-        x=GRID_MARGIN,
-        y=1.45,
-        w=W - 2 * GRID_MARGIN,
-        h=5.40,
-        cols=3,
-    )
-
-    card(s_hi, GRID_MARGIN, 6.70, W - 2 * GRID_MARGIN, 0.65)
-    add_textbox(
-        s_hi,
-        GRID_MARGIN + 0.18,
-        6.75,
-        W - 2 * GRID_MARGIN - 0.36,
-        0.50,
-        "Alle Highlights basieren auf den bereitgestellten Projektdaten und sind für eine bankfähige Bewertung strukturiert.",
-        size=9.0,
-        color=THEME["colors"]["muted"],
-        font_name=THEME["font"],
-    )
-    # =========================================================
-    # Letzte Folie - Unternehmen & Kontakt
+    # Unternehmen
     # =========================================================
     org_left_text_de = (
         "Cosimo Investment Group GmbH ist ein inhabergeführtes Familienunternehmen mit Sitz in Duisburg "
@@ -3028,25 +2709,24 @@ def build_pptx() -> Tuple[BytesIO, str]:
     except Exception:
         org_text_extra = ""
 
-    org_text = (org_left_text_de + "\n\n" + org_text_extra).strip()
+    org_text = trim_to_sentence((org_left_text_de + "\n\n" + (org_text_extra or "")).strip(), 1100)
 
     org_diagram_buf = load_org_diagram()
     ref_imgs_bufs = load_ref_images()
 
-    s_last = prs.slides.add_slide(prs.slide_layouts[6])
-    slide_base(s_last, "Unternehmen & Kontakt", company_name, label="KONTAKT")
+    s_company = prs.slides.add_slide(prs.slide_layouts[6])
+    draw_header_minimal(s_company, "Unternehmen", company_name)
 
     left_x, left_w = col(1, 6)
     right_x, right_w = col(7, 6)
 
-    # Text links
-    card(s_last, left_x, 1.45, left_w, 3.50)
+    card(s_company, left_x, 1.55, left_w, 5.40)
     add_text_autofit(
-        s_last,
-        left_x + 0.18,
-        1.58,
-        left_w - 0.36,
-        3.10,
+        s_company,
+        left_x + 0.20,
+        1.70,
+        left_w - 0.40,
+        5.00,
         org_text,
         start_size=10.2,
         min_size=7.4,
@@ -3056,31 +2736,19 @@ def build_pptx() -> Tuple[BytesIO, str]:
         font_name=THEME["font"],
     )
 
-    # Kontakt links unten
-    contact_rows = [
-        ("Adresse", f"{company_street}, {company_zip_city}"),
-        ("Telefon", company_phone),
-        ("E-Mail", company_email),
-        ("Website", company_web),
-        ("Register", company_register),
-    ]
-    info_list(s_last, "Kontakt", contact_rows, left_x, 5.25, left_w, 1.95)
-
     hero_image = ref_imgs_bufs[0] if ref_imgs_bufs else org_diagram_buf
-    small_images = ref_imgs_bufs[1:3] if len(ref_imgs_bufs) > 1 else []
+    card(s_company, right_x, 1.55, right_w, 5.40)
 
-    # Hero rechts oben
-    card(s_last, right_x, 1.45, right_w, 3.50)
     if hero_image:
         pic = image_fill_box_no_round(hero_image, 3200, 2000)
-        add_picture(s_last, pic, right_x + 0.10, 1.55, right_w - 0.20, 3.30)
+        add_picture(s_company, pic, right_x + 0.08, 1.63, right_w - 0.16, 5.24)
     else:
         add_textbox(
-            s_last,
-            right_x + 0.10,
-            1.55,
-            right_w - 0.20,
-            3.30,
+            s_company,
+            right_x + 0.12,
+            1.60,
+            right_w - 0.24,
+            5.28,
             "Kein Bild verfügbar.",
             size=10.0,
             color=THEME["colors"]["muted"],
@@ -3089,45 +2757,124 @@ def build_pptx() -> Tuple[BytesIO, str]:
             font_name=THEME["font"],
         )
 
-    # Zwei kleinere Bilder rechts unten
-    mini_y = 5.25
-    mini_h = 1.95
-    gap2 = THEME["spacing"]["md"]
-    mini_w = (right_w - gap2) / 2
+    draw_footer_minimal(s_company, slide_index, st.session_state.projektart)
+    slide_index += 1
 
-    for i in range(2):
-        x = right_x + i * (mini_w + gap2)
-        card(s_last, x, mini_y, mini_w, mini_h)
-        img_buf = small_images[i] if i < len(small_images) else None
-        if img_buf:
-            pic = image_fill_box_no_round(img_buf, 2200, 1400)
-            add_picture(s_last, pic, x + 0.08, mini_y + 0.08, mini_w - 0.16, mini_h - 0.16)
-        else:
-            add_textbox(
-                s_last,
-                x + 0.08,
-                mini_y + (mini_h / 2) - 0.18,
-                mini_w - 0.16,
-                0.36,
-                "Kein Bild vorhanden.",
-                size=9.0,
-                color=THEME["colors"]["muted"],
-                align=PP_ALIGN.CENTER,
-                v_anchor=MSO_ANCHOR.MIDDLE,
-                font_name=THEME["font"],
-            )
+    # =========================================================
+    # Investment Highlights
+    # =========================================================
+    s_hi = prs.slides.add_slide(prs.slide_layouts[6])
+    draw_header_minimal(s_hi, "Investment Highlights", f"{st.session_state.city} · {st.session_state.street_full}")
 
-    # Save PPTX
+    highlights = [
+        ("Standortqualität", trim_to_sentence("Stabile Nachfragebasis mit klarer Einbindung in das urbane Umfeld.", 120)),
+        ("Nutzungskonzept", trim_to_sentence("Strukturierte Nutzungseinheiten mit nachvollziehbarer Flächenlogik.", 120)),
+        ("Ertragsprofil", trim_to_sentence("Mietansätze und Flächenwerte ermöglichen transparente Cashflow-Planung.", 120)),
+        ("Flächenstruktur", trim_to_sentence("Ausgewogene Relation von BGF und Nutzflächen für Investoren.", 120)),
+        ("Projektstatus", trim_to_sentence("Dokumentierter Status und konsistente Datenbasis für Prüfung.", 120)),
+        ("Marktfähigkeit", trim_to_sentence("Bankfähige Kennzahlen, klare Gliederung und belastbare Daten.", 120)),
+    ]
+
+    draw_cards_grid(
+        s_hi,
+        highlights,
+        x=GRID_MARGIN,
+        y=1.55,
+        w=W - 2 * GRID_MARGIN,
+        h=5.40,
+        cols=3,
+    )
+    draw_footer_minimal(s_hi, slide_index, st.session_state.projektart)
+    slide_index += 1
+
+    # =========================================================
+    # Kontakt
+    # =========================================================
+    s_contact = prs.slides.add_slide(prs.slide_layouts[6])
+    draw_header_minimal(s_contact, "Kontakt", company_name)
+
+    left_x, left_w = col(1, 6)
+    right_x, right_w = col(7, 6)
+
+    card(s_contact, left_x, 1.70, left_w, 4.80)
+    add_textbox(
+        s_contact,
+        left_x + 0.22,
+        1.90,
+        left_w - 0.44,
+        0.40,
+        managing_director,
+        size=12.0,
+        bold=True,
+        color=THEME["colors"]["charcoal"],
+        font_name=THEME["font"],
+    )
+    add_textbox(
+        s_contact,
+        left_x + 0.22,
+        2.40,
+        left_w - 0.44,
+        0.30,
+        safe_text(company_name),
+        size=10.2,
+        color=THEME["colors"]["muted"],
+        font_name=THEME["font"],
+    )
+
+    contact_lines = [
+        ("Telefon", safe_text(company_phone)),
+        ("E-Mail", safe_text(company_email)),
+        ("Adresse", f"{company_street}, {company_zip_city}"),
+        ("Website", safe_text(company_web)),
+    ]
+
+    y_cursor = 2.95
+    for label, value in contact_lines:
+        add_textbox(
+            s_contact,
+            left_x + 0.22,
+            y_cursor,
+            left_w - 0.44,
+            0.30,
+            f"{label}: {value}",
+            size=9.6,
+            color=THEME["colors"]["charcoal"],
+            font_name=THEME["font"],
+        )
+        y_cursor += 0.38
+
+    card(s_contact, right_x, 1.70, right_w, 4.80)
+    if logo_png:
+        add_picture(s_contact, logo_png, right_x + 0.70, 2.35, right_w - 1.40, 2.20)
+    else:
+        add_textbox(
+            s_contact,
+            right_x + 0.20,
+            2.60,
+            right_w - 0.40,
+            0.50,
+            "Logo nicht verfügbar.",
+            size=10.0,
+            color=THEME["colors"]["muted"],
+            align=PP_ALIGN.CENTER,
+            v_anchor=MSO_ANCHOR.MIDDLE,
+            font_name=THEME["font"],
+        )
+
+    draw_footer_minimal(s_contact, slide_index, st.session_state.projektart)
+
+    # ---- Save PPTX ----
     out = BytesIO()
     prs.save(out)
     out.seek(0)
+
     fname = f"Expose_{sanitize_filename(st.session_state.street_full)}.pptx"
     return out, fname
 
 
-# ============================================================
-# Step 4 - Export
-# ============================================================
+# =========================================================
+# Step 4 - Export (UI)
+# =========================================================
 if st.session_state.step == 4:
     card_start("Export", "Erstellt die PowerPoint und bietet sie direkt als Download an.")
     cL, cR = st.columns([1.2, 1.0], gap="large")
@@ -3158,7 +2905,10 @@ if st.session_state.step == 4:
                     use_container_width=True,
                 )
             except Exception as e:
-                prog.empty()
+                try:
+                    prog.empty()
+                except Exception:
+                    pass
                 st.error(f"Erstellung fehlgeschlagen: {e}")
 
     with cR:
@@ -3170,4 +2920,5 @@ if st.session_state.step == 4:
 
     card_end()
 
+# Shell close (falls du den Wrapper nutzt)
 st.markdown("</div>", unsafe_allow_html=True)
