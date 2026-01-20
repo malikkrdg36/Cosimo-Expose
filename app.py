@@ -123,7 +123,7 @@ def cosimo_login():
 
     st.markdown(
         """
-        <div class="login-sub">Expos Studio - Geschuetzter Zugang</div>
+        <div class="login-sub">Expos Studio - Geschützter Zugang</div>
         <div class="login-micro">Bitte melden Sie sich mit Ihren Zugangsdaten an.</div>
         """,
         unsafe_allow_html=True,
@@ -390,11 +390,11 @@ def num_de(v: float, decimals=0, suffix="") -> str:
     return f"{fmt}{suffix}"
 
 def euro(v: float, decimals=0) -> str:
-    suf = f"{NBSP}EUR"
+    suf = f"{NBSP}€"
     return num_de(v, decimals, suf)
 
 def area(v: float, decimals=0) -> str:
-    suf = f"{NBSP}m"
+    suf = f"{NBSP}m²"
     return num_de(v, decimals, suf)
 
 def dist_fmt(meters: Optional[float]) -> str:
@@ -517,7 +517,7 @@ def load_ref_images() -> List[BytesIO]:
 # ============================================================
 def ai_text(prompt: str) -> str:
     sys = (
-        "Du bist ein sachlicher Immobilienanalyst fuer Banken/Investoren. "
+        "Du bist ein sachlicher Immobilienanalyst für Banken/Investoren. "
         "Keine Markdown-Formatierung, keine Sternchen, keine Bulletpoints. "
         "Klar, kompakt, ohne Wiederholungen. Keine erfundenen Zahlen/Fakten."
     )
@@ -699,7 +699,7 @@ def gmaps_static_image(center: str, zoom: int, size="640x360", scale=2, maptype=
     lat_str, lng_str = center.split(",")
     lat = float(lat_str.strip())
     lng = float(lng_str.strip())
-    url = f"https://api.mapbox.com/styles/v1/mapbox/satellite-v9/static/{lng},{lat},{zoom}/{width}x{height}{scale_suffix}"
+    url = f"https://api.mapbox.com/styles/v1/mapbox/satellite-streets-v12/static/{lng},{lat},{zoom}/{width}x{height}{scale_suffix}"
     params = {"access_token": MAPBOX_KEY}
     r = requests.get(url, params=params, timeout=25)
     if r.status_code != 200 or not r.content:
@@ -713,7 +713,7 @@ def _make_map_placeholder_png(text: str, w: int = 1280, h: int = 720) -> BytesIO
         font = ImageFont.truetype("Arial.ttf", 42)
     except Exception:
         font = ImageFont.load_default()
-    txt = (text or "").strip() or "Karte aktuell nicht verfuegbar."
+    txt = (text or "").strip() or "Karte aktuell nicht verfügbar."
     words = txt.split()
     lines = []
     cur = ""
@@ -777,7 +777,7 @@ def overlay_markers_on_static_map(
 
     draw = ImageDraw.Draw(img)
     try:
-        font = ImageFont.truetype("Arial.ttf", 28)
+        font = ImageFont.truetype("Arial.ttf", 34)
     except Exception:
         font = ImageFont.load_default()
 
@@ -839,7 +839,7 @@ def try_build_map_with_fallback(lat: float, lng: float, zoom: int, pois: List[Di
         elif "400" in msg:
             msg = "Mapbox: 400 (Parameter/Size/Zoom)"
         else:
-            msg = f"Karte aktuell nicht verfuegbar. ({msg})"
+            msg = f"Karte aktuell nicht verfügbar. ({msg})"
         return _make_map_placeholder_png(msg, w=1280, h=720)
 
 # ============================================================
@@ -1045,7 +1045,7 @@ def add_table(
     n_cols = max(len(r) for r in rows)
     tbl = slide.shapes.add_table(n_rows, n_cols, Inches(x), Inches(y), Inches(w), Inches(h)).table
 
-    # Spaltenbreiten (bankfaehig, ohne Umbrueche)
+    # Spaltenbreiten (bankfähig, ohne Umbrüche)
     props = [0.20, 0.09, 0.09, 0.10, 0.09, 0.07, 0.11, 0.10, 0.08, 0.07]
     for i in range(n_cols):
         p = props[i] if i < len(props) else 1.0 / n_cols
@@ -1093,7 +1093,7 @@ def draw_poi_list_vertical(slide, x, y, w, h, pois: List[Dict], palette):
     ACC = palette["ACC"]
 
     rect(slide, x, y, w, h, fill=SOFT, line=LINEC, lw=1)
-    pad = 0.10
+    pad = 0.08
     inner_x, inner_y = x + pad, y + pad
     inner_w, inner_h = w - 2 * pad, h - 2 * pad
 
@@ -1105,7 +1105,7 @@ def draw_poi_list_vertical(slide, x, y, w, h, pois: List[Dict], palette):
                             size=10.0, color=GREY, align=PP_ALIGN.CENTER)
         return
 
-    gapy = 0.06
+    gapy = 0.05
     n = len(items)
     row_h = (inner_h - gapy * (n - 1)) / n
     if row_h < 0.58 and n > 1:
@@ -1120,10 +1120,9 @@ def draw_poi_list_vertical(slide, x, y, w, h, pois: List[Dict], palette):
         cy = inner_y + (i - 1) * (row_h + gapy)
         rect(slide, inner_x, cy, inner_w, row_h, fill=TILE, line=LINEC, lw=1)
         rect(slide, inner_x, cy, bar_w, row_h, fill=ACC, line=ACC, lw=0)
-        add_textbox_compact(slide, inner_x, cy, bar_w, row_h, str(i), size=8.2, bold=True, color=RGBColor(255, 255, 255), align=PP_ALIGN.CENTER)
+        add_textbox_compact(slide, inner_x, cy, bar_w, row_h, str(i), size=9.2, bold=True, color=RGBColor(255, 255, 255), align=PP_ALIGN.CENTER)
 
         name = ellipsize((p.get("name") or "").strip() or "-", 42)
-        name = f"{i}. {name}"
         label = ellipsize((p.get("label") or "").strip(), 32)
         d = dist_fmt(p.get("distance_m"))
 
@@ -1156,22 +1155,6 @@ if "step" not in st.session_state:
 def set_step(n: int):
     st.session_state.step = int(n)
 
-def step_label(step_id: int) -> str:
-    labels = {
-        1: "Adresse",
-        2: "Tabelle",
-        3: "Bilder",
-        4: "Export",
-    }
-    return labels.get(step_id, f"Schritt {step_id}")
-
-def render_stepper(active: int):
-    chips = []
-    for i in range(1, 5):
-        cls = "step-chip active" if i == active else "step-chip"
-        chips.append(f"<span class='{cls}'>Schritt {i} - {step_label(i)}</span>")
-    st.markdown("<div class='cos-stepper'>" + "".join(chips) + "</div>", unsafe_allow_html=True)
-
 # ============================================================
 # Fixed company data
 # ============================================================
@@ -1202,7 +1185,6 @@ with hL:
         unsafe_allow_html=True,
     )
     st.markdown("</div>", unsafe_allow_html=True)
-    render_stepper(st.session_state.step)
 
 with hR:
     if logo_path_ui:
@@ -1210,16 +1192,16 @@ with hR:
 
 nav = st.columns(4, gap="small")
 with nav[0]:
-    if st.button("1 - Adresse", use_container_width=True):
+    if st.button("Adresse", use_container_width=True):
         set_step(1)
 with nav[1]:
-    if st.button("2 - Tabelle", use_container_width=True):
+    if st.button("Tabelle", use_container_width=True):
         set_step(2)
 with nav[2]:
-    if st.button("3 - Bilder", use_container_width=True):
+    if st.button("Bilder", use_container_width=True):
         set_step(3)
 with nav[3]:
-    if st.button("4 - Export", use_container_width=True):
+    if st.button("Export", use_container_width=True):
         set_step(4)
 
 st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
@@ -1242,10 +1224,10 @@ def card_end():
 
 # ============================================================
 # Step 1 - Adresse & Basis + Karten-Zoom + Marker-Schalter
-# (Hausnummerfeld entfernt -> Strasse inkl. Hausnummer)
+# (Hausnummerfeld entfernt -> Straße inkl. Hausnummer)
 # ============================================================
 ss_init("expose_type", "Bank")
-ss_init("street_full", "Babelsberger Strasse 30/32")
+ss_init("street_full", "Babelsberger Straße 30/32")
 ss_init("city", "Potsdam")
 ss_init("district", "Stadtmitte")
 ss_init("projektart", "Neubau - Mixed Use")
@@ -1256,16 +1238,10 @@ ss_init("macro_show_markers", True)
 ss_init("micro_show_markers", True)
 
 if st.session_state.step == 1:
-    card_start("1) Adresse & Basis", "Zentrale Projektdaten fuer die Titelseiten und Karten.")
-    topA, topB = st.columns([1, 1], gap="large")
-    with topA:
-        st.session_state.expose_type = st.selectbox("Expos-Typ", ["Intern", "Bank"], index=0 if st.session_state.expose_type == "Intern" else 1)
-    with topB:
-        st.markdown("<div class='small-muted'>&nbsp;</div>", unsafe_allow_html=True)
-
+     card_start("Adresse & Basis", "Zentrale Projektdaten für die Titelseiten und Karten.")
     a1, a3, a4 = st.columns([1.55, 1.0, 1.0], gap="large")
     with a1:
-        st.session_state.street_full = st.text_input("Strasse inkl. Hausnummer", value=st.session_state.street_full)
+        st.session_state.street_full = st.text_input("Straße inkl. Hausnummer", value=st.session_state.street_full)
     with a3:
         st.session_state.city = st.text_input("Stadt", value=st.session_state.city)
     with a4:
@@ -1279,7 +1255,7 @@ if st.session_state.step == 1:
     with z1:
         st.session_state.macro_zoom = st.slider("Makrolage: Zoom (weiter weg = kleinere Zahl)", min_value=4, max_value=16, value=int(st.session_state.macro_zoom))
     with z2:
-        st.session_state.micro_zoom = st.slider("Mikrolage: Zoom (naeher dran = groessere Zahl)", min_value=14, max_value=20, value=int(st.session_state.micro_zoom))
+        st.session_state.micro_zoom = st.slider("Mikrolage: Zoom (näher dran = grössere Zahl)", min_value=12, max_value=20, value=int(st.session_state.micro_zoom))
 
     c1, c2 = st.columns([1, 1], gap="large")
     with c1:
@@ -1305,32 +1281,27 @@ if st.session_state.step == 1:
             mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
             st.image(mi, use_container_width=True)
     except Exception as e:
-        st.error(f"Karten-Vorschau nicht moeglich: {e}")
+        st.error(f"Karten-Vorschau nicht möglich: {e}")
     card_end()
 
-    nav1, nav2 = st.columns([1, 1], gap="large")
-    with nav2:
-        if st.button("Weiter zu Schritt 2 ", use_container_width=True):
-            set_step(2)
-
 # ============================================================
-# Step 2 - Tabelle / Eckdaten (Kuerzel) + BGF o.i./u.i. + GRZ/GFZ + Preview + freie Fussnote
-# (Nur pro Einheit & pro m - kein Kaufpreis)
+# Step 2 - Tabelle / Eckdaten (Kürzel) + BGF o.i./u.i. + GRZ/GFZ + Preview + freie Fußnote
+# (Nur pro Einheit & pro m² - kein Kaufpreis)
 # ============================================================
-ss_init("site_area_m2", 0.0)          # Grundstuecksflaeche
-ss_init("site_coverage_m2", 0.0)      # Grundflaeche (ueberbaute Flaeche)
-ss_init("gross_floor_area_m2", 0.0)   # Geschossflaeche (fuer GFZ)
+ss_init("site_area_m2", 0.0)          # Grundstücksfläche
+ss_init("site_coverage_m2", 0.0)      # Grundfläche (überbaute Fläche)
+ss_init("gross_floor_area_m2", 0.0)   # Geschossfläche (für GFZ)
 ss_init("free_footnote", "")          # frei editierbar
 
-# Nutzungen: erst auswaehlen, dann Eingaben anzeigen
+# Nutzungen: erst auswählen, dann Eingaben anzeigen
 UNIT_PRESETS = [
     {"id": "WE", "code": "WE", "label": "Wohnen"},
     {"id": "GE", "code": "GE", "label": "Gewerbe"},
     {"id": "Zi", "code": "Zi", "label": "Zimmer"},
     {"id": "EH", "code": "EH", "label": "Einheiten"},
     {"id": "APP", "code": "APP", "label": "Apartments"},
-    {"id": "ST_oi", "code": "ST", "label": "Stellplaetze o.i."},
-    {"id": "ST_ui", "code": "ST", "label": "Stellplaetze u.i."},
+    {"id": "ST_oi", "code": "ST", "label": "Stellplätze o.i."},
+    {"id": "ST_ui", "code": "ST", "label": "Stellplätze u.i."},
     {"id": "GA", "code": "GA", "label": "Garagen"},
 ]
 
@@ -1384,8 +1355,8 @@ ss_init(
 )
 
 BILLING = {
-    "pro_einheit": "NM pro Einheit/Monat (EUR)",
-    "pro_m2": "NM pro m/Monat (EUR)",
+    "pro_einheit": "NM pro Einheit/Monat (€)",
+    "pro_m2": "NM pro m/Monat (€)",
 }
 
 
@@ -1423,15 +1394,15 @@ def compute_row(row: dict) -> dict:
 
 def build_table_rows_kurzeln() -> Tuple[List[List[str]], Dict[str, float]]:
     header = [
-        "Kuerzel / Nutzung",
-        "BGF o.i. (m)",
-        "BGF u.i. (m)",
-        "BGF ges. (m)",
-        "NF (m)",
+        "Kürzel / Nutzung",
+        "BGF o.i. (m²)",
+        "BGF u.i. (m²)",
+        "BGF ges. (m²)",
+        "NF (m²)",
         "Anzahl",
         "NM / Monat",
         "NM / Einheit",
-        "NM / m",
+        "NM / m²",
         "NME p.a."
     ]
 
@@ -1495,18 +1466,18 @@ def ratio_str(v: float) -> str:
     return f"{v:.2f}".replace(".", ",")
 
 if st.session_state.step == 2:
-    card_start("2) Tabelle / Eckdaten (Kuerzel)", "Einheiten auswaehlen und nur die relevanten Eingaben anzeigen.")
-    st.markdown("<div class='small-muted'>WE / GE / Zi / EH / ST (o.i./u.i.) / GA / APP frei kombinierbar. BGF getrennt nach o.i. / u.i. moeglich.</div>", unsafe_allow_html=True)
+    card_start("2) Tabelle / Eckdaten (Kürzel)", "Einheiten auswählen und nur die relevanten Eingaben anzeigen.")
+    st.markdown("<div class='small-muted'>WE / GE / Zi / EH / ST (o.i./u.i.) / GA / APP frei kombinierbar. BGF getrennt nach o.i. / u.i. möglich.</div>", unsafe_allow_html=True)
     card_end()
 
-    card_start("Grundstueck / Kennzahlen", "Basiswerte fuer GRZ/GFZ und Grundstuecksangaben.")
+    card_start("Grundstück / Kennzahlen", "Basiswerte für GRZ/GFZ und Grundstücksangaben.")
     g1, g2, g3 = st.columns(3, gap="large")
     with g1:
-        st.session_state.site_area_m2 = st.number_input("Grundstuecksflaeche (m)", 0.0, value=float(st.session_state.site_area_m2))
+        st.session_state.site_area_m2 = st.number_input("Grundstücksfläche (m²)", 0.0, value=float(st.session_state.site_area_m2))
     with g2:
-        st.session_state.site_coverage_m2 = st.number_input("Grundflaeche / ueberbaute Flaeche (m)", 0.0, value=float(st.session_state.site_coverage_m2))
+        st.session_state.site_coverage_m2 = st.number_input("Grundfläche / überbaute Fläche (m²)", 0.0, value=float(st.session_state.site_coverage_m2))
     with g3:
-        st.session_state.gross_floor_area_m2 = st.number_input("Geschossflaeche (m)", 0.0, value=float(st.session_state.gross_floor_area_m2))
+        st.session_state.gross_floor_area_m2 = st.number_input("Geschossfläche (m²)", 0.0, value=float(st.session_state.gross_floor_area_m2))
 
     grz = safe_div(st.session_state.site_coverage_m2, st.session_state.site_area_m2) if st.session_state.site_area_m2 else 0.0
     gfz = safe_div(st.session_state.gross_floor_area_m2, st.session_state.site_area_m2) if st.session_state.site_area_m2 else 0.0
@@ -1517,10 +1488,10 @@ if st.session_state.step == 2:
     with k2:
         st.metric("GFZ", ratio_str(gfz))
     with k3:
-        st.metric("Grundstueck", area(st.session_state.site_area_m2, 0) if st.session_state.site_area_m2 else "-")
+        st.metric("Grundstück", area(st.session_state.site_area_m2, 0) if st.session_state.site_area_m2 else "-")
     card_end()
 
-    card_start("Einheiten auswaehlen", "Bitte zuerst die benoetigten Einheiten aktivieren. Nur aktivierte Einheiten werden angezeigt und berechnet.")
+    card_start("Einheiten auswählen", "Bitte zuerst die benötigten Einheiten aktivieren. Nur aktivierte Einheiten werden angezeigt und berechnet.")
     selected = []
     cols = st.columns(4, gap="small")
     for idx, unit in enumerate(UNIT_PRESETS):
@@ -1534,7 +1505,7 @@ if st.session_state.step == 2:
 
     card_start("Eingaben je Einheit", "Parameter je Nutzung. Nur aktive Einheiten werden angezeigt.")
     if not st.session_state.active_units:
-        st.markdown("<div class='small-muted'>Bitte mindestens eine Einheit auswaehlen.</div>", unsafe_allow_html=True)
+        st.markdown("<div class='small-muted'>Bitte mindestens eine Einheit auswählen.</div>", unsafe_allow_html=True)
     else:
         for unit_id in st.session_state.active_units:
             row = st.session_state.unit_data.get(unit_id, {})
@@ -1549,11 +1520,11 @@ if st.session_state.step == 2:
 
             d1, d2, d3, d4 = st.columns([1, 1, 1, 1], gap="large")
             with d1:
-                row["bgf_oi"] = st.number_input("BGF o.i. (m)", 0.0, key=f"bgfoi_{unit_id}")
+                row["bgf_oi"] = st.number_input("BGF o.i. (m²)", 0.0, key=f"bgfoi_{unit_id}")
             with d2:
-                row["bgf_ui"] = st.number_input("BGF u.i. (m)", 0.0, key=f"bgfui_{unit_id}")
+                row["bgf_ui"] = st.number_input("BGF u.i. (m²)", 0.0, key=f"bgfui_{unit_id}")
             with d3:
-                row["nf"] = st.number_input("NF (m)", 0.0, key=f"nf_{unit_id}")
+                row["nf"] = st.number_input("NF (m²)", 0.0, key=f"nf_{unit_id}")
             with d4:
                 row["qty"] = st.number_input("Anzahl", 0, key=f"qty_{unit_id}")
 
@@ -1574,7 +1545,7 @@ if st.session_state.step == 2:
             st.markdown("<div class='cos-divider'></div>", unsafe_allow_html=True)
     card_end()
 
-    card_start("Preview: Tabelle / Rechnung", "Nur aktivierte Einheiten werden beruecksichtigt.")
+    card_start("Preview: Tabelle / Rechnung", "Nur aktivierte Einheiten werden berücksichtigt.")
     rows, totals = build_table_rows_kurzeln()
 
     kk1, kk2, kk3, kk4 = st.columns(4, gap="large")
@@ -1593,17 +1564,9 @@ if st.session_state.step == 2:
     st.dataframe(table_as_dicts, use_container_width=True, hide_index=True)
     card_end()
 
-    card_start("Freie Fussnote", "Optionaler Zusatz fuer die Tabelle.")
-    st.session_state.free_footnote = st.text_area("Fussnote(n) (frei)", value=st.session_state.free_footnote, height=90)
+    card_start("Freie Fußnote", "Optionaler Zusatz für die Tabelle.")
+    st.session_state.free_footnote = st.text_area("Fußnote(n) (frei)", value=st.session_state.free_footnote, height=90)
     card_end()
-
-    nav1, nav2 = st.columns([1, 1], gap="large")
-    with nav1:
-        if st.button(" Zurueck zu Schritt 1", use_container_width=True):
-            set_step(1)
-    with nav2:
-        if st.button("Weiter zu Schritt 3 ", use_container_width=True):
-            set_step(3)
 
 # ============================================================
 # Step 3 - Uploads + Titel-Auswahl
@@ -1648,17 +1611,17 @@ TITLE_CHOICES = [
 ]
 
 if st.session_state.step == 3:
-    card_start("3) Bilder & Medien", "Uploads werden nicht als Vorschau angezeigt - nur Dateinamen.")
+    card_start("Bilder & Medien", "Uploads werden nicht als Vorschau angezeigt - nur Dateinamen.")
 
     st.session_state.gallery_title_choice = st.selectbox(
-        "Titel fuer diese Bildstrecke (Bautenstand/Objektbilder)",
+        "Titel für diese Bildstrecke (Bautenstand/Objektbilder)",
         TITLE_CHOICES,
         index=TITLE_CHOICES.index(st.session_state.gallery_title_choice) if st.session_state.gallery_title_choice in TITLE_CHOICES else 0,
      )
     st.session_state.bautenstand_text = st.text_input("Bautenstand (frei editierbar)", value=st.session_state.bautenstand_text)
     card_end()
 
-    card_start("Uploads", "Dateien fuer Expos und Visualisierungen.")
+    card_start("Uploads", "Dateien für Expos und Visualisierungen.")
     upA, upB = st.columns([1.05, 1.0], gap="large")
     with upA:
         deckbild = st.file_uploader("Deckblatt-Bild", ["png", "jpg", "jpeg"], key="deck")
@@ -1697,14 +1660,6 @@ if st.session_state.step == 3:
     st.session_state.bauten_imgs = bauten_imgs or []
     st.session_state.floorplans = floorplans or []
 
-    nav1, nav2 = st.columns([1, 1], gap="large")
-    with nav1:
-        if st.button(" Zurueck zu Schritt 2", use_container_width=True):
-            set_step(2)
-    with nav2:
-        if st.button("Weiter zu Schritt 4 ", use_container_width=True):
-            set_step(4)
-
 # ============================================================
 # PPTX BUILD - HELPERS
 # ============================================================
@@ -1734,38 +1689,38 @@ def build_project_description_text_kurzeln() -> str:
     facts = {
         "Adresse": f"{st.session_state.street_full}, {st.session_state.city} ({st.session_state.district})",
         "Projektart": st.session_state.projektart,
-        "BGF gesamt (m)": float(totals["sum_bgf"] or 0.0),
-        "NF gesamt (m)": float(totals["sum_nf"] or 0.0),
-        "NM / Monat (EUR)": float(totals["sum_nm_month"] or 0.0),
-        "NME p.a. (EUR)": float(totals["sum_nme"] or 0.0),
-        "Grundstueck (m)": float(st.session_state.site_area_m2 or 0.0),
+        "BGF gesamt (m²)": float(totals["sum_bgf"] or 0.0),
+        "NF gesamt (m²)": float(totals["sum_nf"] or 0.0),
+        "NM / Monat (€)": float(totals["sum_nm_month"] or 0.0),
+        "NME p.a. (€)": float(totals["sum_nme"] or 0.0),
+        "Grundstück (m²)": float(st.session_state.site_area_m2 or 0.0),
         "GRZ": float(grz),
         "GFZ": float(gfz),
         "Positionen": rows[1:-1],
     }
 
     prompt = (
-        "Schreibe einen professionellen, bankfaehigen Fliesstext (1 Absatz, 95-130 Woerter) "
-        "fuer die Expos-Seite \"Vorhabensbeschreibung / Eckdaten\". "
-        "Nutze ausschliesslich die Daten. Keine Bulletpoints, keine Sternchen. Erfinde nichts.\n\n"
+        "Schreibe einen professionellen, bankfähigen Fließtext (1 Absatz, 95-130 Wörter) "
+        "für die Expos-Seite \"Vorhabensbeschreibung / Eckdaten\". "
+        "Nutze ausschließlich die Daten. Keine Bulletpoints, keine Sternchen. Erfinde nichts.\n\n"
         f"Daten:\n{facts}\n\n"
         "Hinweis: Wenn Werte 0/leer sind, formuliere neutral ohne Zahlen."
     )
     return sanitize_ai(ai_text(prompt), max_chars=950)
 
-def build_company_about_text_extra(expose_type: str, managing_director: str) -> str:
+def build_company_about_text_extra(managing_director: str) -> str:
     facts = {
         "Unternehmen": company_name,
         "Sitz": company_zip_city,
         "Register": company_register,
-        "Geschaeftsfuehrer": managing_director,
+        "Geschäftsführer": managing_director,
         "Website": company_web,
         "Expos-Typ": expose_type,
     }
     prompt = (
-        "Schreibe einen kurzen, bankfaehigen Zusatzabsatz (max. 70-90 Woerter) "
+        "Schreibe einen kurzen, bankfähigen Zusatzabsatz (max. 70-90 Woerter) "
         "zur Unternehmensbeschreibung. Keine Bulletpoints. Keine erfundenen Zahlen. "
-        "Neutral, serioes, passend fuer ein Immobilien-Expos.\n\n"
+        "Neutral, serioes, passend für ein Immobilien-Expos.\n\n"
         f"Daten:\n{facts}"
     )
     return sanitize_ai(ai_text(prompt), max_chars=900)
@@ -1796,7 +1751,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     TOP_H = 1.05
 
-    #  Einheitliche Raender (links/rechts/oben/unten konsistent)
+    #  Einheitliche Ränder (links/rechts/oben/unten konsistent)
     M = 0.35
     CONTENT_X = M
     RIGHT_MARGIN = M
@@ -1851,7 +1806,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     visu_list_uploads = uniq_by_content([u for u in (visu_imgs or []) if u])
     all_visus = visu_list_uploads[:]
 
-    managing_director = "Geschaeftsfuehrer: Dipl.-Ing. Oral Coskun"
+    managing_director = "Geschäftsführer: Dipl.-Ing. Oral Coskun"
 
     #  Totals aus Step2
     rows_table, totals = build_table_rows_kurzeln()
@@ -1910,7 +1865,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
         s2,
         [
             ("BGF gesamt", area(sum_bgf, 0) if sum_bgf else "-"),
-            ("Nutzflaeche", area(sum_nf, 0) if sum_nf else "-"),
+            ("Nutzfläche", area(sum_nf, 0) if sum_nf else "-"),
             ("NM / Monat", euro(total_month, 0) if total_month else "-"),
             ("NME p.a.", euro(total_year, 0) if total_year else "-"),
         ],
@@ -1935,14 +1890,11 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     rect(s2, desc_x, desc_y, desc_w, desc_h, fill=TILE, line=LINEC, lw=1)
 
-    add_textbox(s2, desc_x + 0.16, desc_y + 0.12, desc_w - 0.26, 0.28,
-                "Vorhabensbeschreibung", size=11.2, bold=True, color=TEXT, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE)
-
     desc_text = build_project_description_text_kurzeln()
 
     add_text_autofit(
-        s2, desc_x + 0.16, desc_y + 0.44, desc_w - 0.26, desc_h - 0.56,
-        desc_text, start_size=9.6, min_size=7.8, color=TEXT, align=PP_ALIGN.JUSTIFY, v_anchor=MSO_ANCHOR.TOP
+        s2, desc_x + 0.16, desc_y + 0.12, desc_w - 0.26, desc_h - 0.24,
+        desc_text, start_size=9.6, min_size=7.8, color=TEXT, align=PP_ALIGN.JUSTIFY, v_anchor=MSO_ANCHOR.MIDDLE
     )
 
     table_x = left_x + PAD
@@ -2017,9 +1969,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     s3 = prs.slides.add_slide(prs.slide_layouts[6])
     macro_prompt = (
-        f"Erstelle einen bankentauglichen Zusatztext zur Makrolage (120-170 Woerter) "
-        f"fuer {st.session_state.street_full}, {st.session_state.city}. "
-        f"Fokus: Einbindung in Stadt/Region, ueberregionale Anbindung (Strasse/Schiene), Umfeld. Keine erfundenen Zahlen."
+        f"Erstelle einen bankentauglichen Zusatztext zur Makrolage (120-170 Wörter) "
+        f"für {st.session_state.street_full}, {st.session_state.city}. "
+        f"Fokus: Einbindung in Stadt/Region, überregionale Anbindung (Straße/Schiene), Umfeld. Keine erfundenen Zahlen."
     )
     info_left_map_right(
         s3,
@@ -2033,9 +1985,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     s4 = prs.slides.add_slide(prs.slide_layouts[6])
     micro_prompt = (
-        f"Erstelle einen bankentauglichen Zusatztext zur Mikrolage (120-170 Woerter) "
+        f"Erstelle einen bankentauglichen Zusatztext zur Mikrolage (120-170 Wörter) "
         f"fuer {st.session_state.street_full}, {st.session_state.city} ({st.session_state.district}). "
-        f"Fokus: Nahversorgung, OePNV, Umfeld, Nutzungsqualitaet. Keine erfundenen Zahlen."
+        f"Fokus: Nahversorgung, ÖPNV, Umfeld, Nutzungsqualität. Keine erfundenen Zahlen."
     )
     info_left_map_right(
         s4,
@@ -2166,17 +2118,17 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     # Letzte Folie
     org_left_text_de = (
-        "Cosimo Investment Group GmbH ist ein inhabergefuehrtes Familienunternehmen mit Sitz in Duisburg "
-        "und seit 1995 erfolgreich im deutschen Immobilienmarkt taetig. Hauptgesellschafter und Geschaeftsfuehrer "
+        "Cosimo Investment Group GmbH ist ein inhabergeführtes Familienunternehmen mit Sitz in Duisburg "
+        "und seit 1995 erfolgreich im deutschen Immobilienmarkt tätig. Hauptgesellschafter und Geschäftsführer "
         "ist Herr Dipl.-Ing. Oral Coskun.\n\n"
-        "Der Taetigkeitsschwerpunkt der Unternehmensgruppe liegt im Ankauf, der Planung, Projektentwicklung, "
+        "Der Tätigkeitsschwerpunkt der Unternehmensgruppe liegt im Ankauf, der Planung, Projektentwicklung, "
         "baulichen Umsetzung sowie der mittel- bis langfristigen Bestandshaltung von Wohn- und Gewerbeimmobilien. "
-        "Ergaenzend erfolgt der Verkauf ausgewaehlter Projekte nach Fertigstellung.\n\n"
+        "Ergaäzend erfolgt der Verkauf ausgewählter Projekte nach Fertigstellung.\n\n"
         "Die Cosimo Group deckt wesentliche Wertschoepfungsstufen gruppenintern ab - von der Projektentwicklung "
-        "und Ingenieurleistung ueber die Bauausfuehrung bis hin zum Asset- und Property-Management."
+        "und Ingenieurleistung über die Bauausführung bis hin zum Asset- und Property-Management."
     )
 
-    org_text_extra = build_company_about_text_extra(st.session_state.expose_type, managing_director)
+    org_text_extra = build_company_about_text_extra(managing_director)
     org_text = (org_left_text_de + "\n\n" + org_text_extra).strip()
 
     org_diagram_buf = load_org_diagram()
@@ -2250,13 +2202,13 @@ def build_pptx() -> Tuple[BytesIO, str]:
 # Step 4 - Export
 # ============================================================
 if st.session_state.step == 4:
-    card_start("4) Export", "Erstellt die PowerPoint und bietet sie direkt als Download an.")
+    card_start("Export", "Erstellt die PowerPoint und bietet sie direkt als Download an.")
     cL, cR = st.columns([1.2, 1.0], gap="large")
     with cL:
         if st.button(" PowerPoint erstellen", use_container_width=True):
             prog = st.progress(0, text="Export wird vorbereitet ...")
             try:
-                prog.progress(20, text="Daten werden geprueft ...")
+                prog.progress(20, text="Daten werden geprüft ...")
                 time.sleep(0.05)
 
                 prog.progress(45, text="Inhalte werden aufgebaut ...")
@@ -2285,14 +2237,9 @@ if st.session_state.step == 4:
     with cR:
         st.markdown(
             "<div class='small-muted'>Hinweis: Inhalte werden aus deinen Eingaben erzeugt. "
-            "Wenn Karten nicht verfuegbar sind, wird automatisch ein Platzhalterbild genutzt.</div>",
+            "Wenn Karten nicht verfügbar sind, wird automatisch ein Platzhalterbild genutzt.</div>",
             unsafe_allow_html=True,
         )
     card_end()
-
-    nav1, nav2 = st.columns([1, 1], gap="large")
-    with nav1:
-        if st.button(" Zurueck zu Schritt 3", use_container_width=True):
-            set_step(3)
 
 st.markdown("</div>", unsafe_allow_html=True)
