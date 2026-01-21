@@ -164,7 +164,7 @@ from io import BytesIO
 from typing import List, Dict, Tuple, Optional
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from cosimo_3d_cam_component import cosimo_3d_cam_component
+from cosimo_3d_cam import cosimo_3d_cam
     
 from PIL import Image as PILImage
 from PIL import ImageDraw, ImageFont
@@ -1568,7 +1568,7 @@ if st.session_state.step == 1:
                     init_zoom = st.session_state.micro_zoom
                     init_bearing = 25
                     init_pitch = 60
-                cam_value = cosimo_3d_cam_component(
+                cam = cosimo_3d_cam(
                     token=MAPBOX_KEY,
                     lat=init_lat,
                     lng=init_lng,
@@ -1580,8 +1580,7 @@ if st.session_state.step == 1:
                     site_lng=lng,
                     style_id=MAPBOX_STYLE_ID,
                 )
-                if cam_value:
-                    st.session_state.micro3d_cam = cam_value
+                st.session_state.micro3d_cam = cam
 
     except Exception as e:
         st.error(f"Karten-Vorschau nicht möglich: {e}")
