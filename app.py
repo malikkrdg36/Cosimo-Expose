@@ -4,6 +4,7 @@
 import os
 import base64
 import streamlit as st
+import streamlit.components.v1 as components
 import time
 
 LOGIN_USER = "cosimo"
@@ -824,9 +825,9 @@ def overlay_markers_on_static_map(
     out.seek(0)
     return out
 
-def try_build_map_with_fallback(lat: float, lng: float, zoom: int, pois: List[Dict], show_distances: bool) -> BytesIO:
+def try_build_map_with_fallback(lat: float, lng: float, zoom: int, pois: List[Dict], show_distances: bool, size: str = "1280x720", scale: int = 2) -> BytesIO:
     try:
-       base = gmaps_static_image(center=f"{lat},{lng}", zoom=zoom, maptype="hybrid")
+       base = gmaps_static_image(center=f"{lat},{lng}", zoom=zoom, size=size, scale=scale, maptype="hybrid")
        return overlay_markers_on_static_map(
             base, lat, lng, zoom, pois,
             show_poi_badges=bool(show_distances),
@@ -1271,6 +1272,7 @@ if st.session_state.step == 1:
         macro_pois = pick_pois_for_macro(lat, lng)
         micro_pois = pick_pois_for_micro(lat, lng)
 
+        is_bestand = "bestand" in (st.session_state.projektart or "").lower()        
         pL, pR = st.columns([1, 1], gap="large")
         with pL:
             st.markdown("<div class='small-muted'><b>Makrolage</b></div>", unsafe_allow_html=True)
@@ -1278,8 +1280,11 @@ if st.session_state.step == 1:
             st.image(m, use_container_width=True)
         with pR:
             st.markdown("<div class='small-muted'><b>Mikrolage</b></div>", unsafe_allow_html=True)
-            mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
-            st.image(mi, use_container_width=True)
+            if is_bestand and MAPBOX_KEY:
+                components.html(render_3d_preview_html(lat, lng, zoom=int(st.session_state.micro_zoom)), height=360, scrolling=False)
+            else:
+                mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
+                st.image(mi, use_container_width=True)
     except Exception as e:
         st.error(f"Karten-Vorschau nicht möglich: {e}")
     card_end()
@@ -1663,6 +1668,168 @@ if st.session_state.step == 3:
 # ============================================================
 # PPTX BUILD - HELPERS
 # ============================================================
+def compute_crop(src_w: int, src_h: int, target_w: int, target_h: int) -> Tuple[int, int, int, int]:
+    if src_w <= 0 or src_h <= 0 or target_w <= 0 or target_h <= 0:
+        return (0, 0, max(1, src_w), max(1, src_h))
+    src_ratio = src_w / src_h
+    target_ratio = target_w / target_h
+    if src_ratio > target_ratio:
+        new_w = int(round(src_h * target_ratio))
+        left = int((src_w - new_w) / 2)
+        return (left, 0, left + new_w, src_h)
+    new_h = int(round(src_w / target_ratio))
+    top = int((src_h - new_h) / 2)
+    return (0, top, src_w, top + new_h)
+
+def fit_image_cover(uploaded_or_buf, target_w: int, target_h: int) -> Optional[BytesIO]:
+    if not uploaded_or_buf:
+        return None
+    try:
+        if hasattr(uploaded_or_buf, "seek"):
+            uploaded_or_buf.seek(0)
+        img = PILImage.open(uploaded_or_buf).convert("RGBA")
+        crop_box = compute_crop(img.width, img.height, target_w, target_h)
+        img = img.crop(crop_box).resize((target_w, target_h), resample=PILImage.LANCZOS)
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        buf.seek(0)
+        return buf
+    except Exception:
+        return None
+
+def fit_image_contain(uploaded_or_buf, target_w: int, target_h: int) -> Optional[BytesIO]:
+    if not uploaded_or_buf:
+        return None
+    try:
+        if hasattr(uploaded_or_buf, "seek"):
+            uploaded_or_buf.seek(0)
+        img = PILImage.open(uploaded_or_buf).convert("RGBA")
+        scale = min(target_w / img.width, target_h / img.height)
+        new_w = max(1, int(round(img.width * scale)))
+        new_h = max(1, int(round(img.height * scale)))
+        resized = img.resize((new_w, new_h), resample=PILImage.LANCZOS)
+        canvas = PILImage.new("RGBA", (target_w, target_h), (255, 255, 255, 255))
+        x = int((target_w - new_w) / 2)
+        y = int((target_h - new_h) / 2)
+        canvas.paste(resized, (x, y), resized if resized.mode == "RGBA" else None)
+        buf = BytesIO()
+        canvas.save(buf, format="PNG")
+        buf.seek(0)
+        return buf
+    except Exception:
+        return None
+
+def safe_add_image(slide, img_buf: Optional[BytesIO], x, y, w, h, placeholder_text=None, placeholder_color=RGBColor(110, 110, 110)):
+    if not img_buf:
+        if placeholder_text:
+            add_textbox(slide, x, y, w, h, placeholder_text, size=12, color=placeholder_color, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
+        return None
+    img_buf.seek(0)
+    return slide.shapes.add_picture(img_buf, Inches(x), Inches(y), width=Inches(w), height=Inches(h))
+
+def render_3d_snapshot(lat: float, lng: float, zoom: int, target_w: int, target_h: int) -> Optional[BytesIO]:
+    # Mapbox: MAPBOX_ACCESS_TOKEN muss gesetzt sein (Secrets/ENV).
+    if not MAPBOX_KEY:
+        return None
+    max_dim = 1280
+    ratio = target_w / target_h if target_h else 1.0
+    if ratio >= 1:
+        width = max_dim
+        height = int(round(max_dim / ratio))
+    else:
+        height = max_dim
+        width = int(round(max_dim * ratio))
+    width = max(320, min(max_dim, width))
+    height = max(320, min(max_dim, height))
+    scale_suffix = "@2x"
+    bearing = 28
+    pitch = 60
+    url = (
+        "https://api.mapbox.com/styles/v1/mapbox/satellite-streets-v12/static/"
+        f"{lng},{lat},{int(zoom)},{bearing},{pitch}/{width}x{height}{scale_suffix}"
+    )
+    try:
+        r = requests.get(url, params={"access_token": MAPBOX_KEY}, timeout=25)
+        if r.status_code != 200 or not r.content:
+            return None
+        img = PILImage.open(BytesIO(r.content)).convert("RGBA")
+        draw = ImageDraw.Draw(img)
+        cx, cy = img.width // 2, img.height // 2
+        ring_r = max(18, int(min(img.width, img.height) * 0.04))
+        draw.ellipse((cx - ring_r - 6, cy - ring_r - 6, cx + ring_r + 6, cy + ring_r + 6), fill=(255, 255, 255, 210))
+        draw.ellipse((cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r), outline=(224, 5, 24, 255), width=5)
+        draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=(224, 5, 24, 255))
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        buf.seek(0)
+        return buf
+    except Exception:
+        return None
+
+def render_3d_preview_html(lat: float, lng: float, zoom: int, height_px: int = 360) -> str:
+    # Google Photorealistic 3D Tiles (falls genutzt): Geocoding API + Map Tiles API/Photorealistic 3D Tiles + Billing aktiv.
+    # Aktuell: Fallback via Mapbox GL 3D.
+    token = MAPBOX_KEY or ""
+    zoom = int(max(12, min(19, zoom)))
+    return f"""
+    <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet" />
+    <div style="position:relative;width:100%;padding-top:56.25%;border-radius:12px;overflow:hidden;border:1px solid rgba(0,0,0,0.08);">
+      <div id="cosimo-3d-map" style="position:absolute;inset:0;"></div>
+    </div>
+    <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+    <script>
+      mapboxgl.accessToken = "{token}";
+      const map = new mapboxgl.Map({{
+        container: "cosimo-3d-map",
+        style: "mapbox://styles/mapbox/satellite-streets-v12",
+        center: [{lng}, {lat}],
+        zoom: {zoom},
+        bearing: 25,
+        pitch: 60,
+        antialias: true
+      }});
+      map.addControl(new mapboxgl.NavigationControl(), "top-right");
+      map.on("style.load", () => {{
+        map.addLayer({{
+          id: "3d-buildings",
+          source: "composite",
+          "source-layer": "building",
+          filter: ["==", "extrude", "true"],
+          type: "fill-extrusion",
+          minzoom: 14,
+          paint: {{
+            "fill-extrusion-color": "#d9d9d9",
+            "fill-extrusion-height": ["get", "height"],
+            "fill-extrusion-base": ["get", "min_height"],
+            "fill-extrusion-opacity": 0.85
+          }}
+        }});
+        map.addSource("site-point", {{
+          type: "geojson",
+          data: {{
+            type: "FeatureCollection",
+            features: [{{
+              type: "Feature",
+              geometry: {{ type: "Point", coordinates: [{lng}, {lat}] }}
+            }}]
+          }}
+        }});
+        map.addLayer({{
+          id: "site-ring",
+          type: "circle",
+          source: "site-point",
+          paint: {{
+            "circle-radius": 14,
+            "circle-color": "rgba(224,5,24,0.25)",
+            "circle-stroke-width": 3,
+            "circle-stroke-color": "#E00518"
+          }}
+        }});
+        new mapboxgl.Marker({{ color: "#E00518" }}).setLngLat([{lng}, {lat}]).addTo(map);
+      }});
+    </script>
+    """
+
 def build_company_lines_for_businesscard(managing_director: str) -> List[str]:
     lines = []
     if company_name:
@@ -1773,6 +1940,19 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
         add_logo(slide, logo_png, slide_w=W, x_override=W - RIGHT_MARGIN - 2.00, y_override=0.22, w_override=2.00, h_override=0.70)
 
+    def mapbox_size_for_slot(slot_w_in: float, slot_h_in: float) -> Tuple[str, int, int]:
+        max_dim = 1280
+        ratio = slot_w_in / slot_h_in if slot_h_in else 1.0
+        if ratio >= 1:
+            width = max_dim
+            height = int(round(max_dim / ratio))
+        else:
+            height = max_dim
+            width = int(round(max_dim * ratio))
+        width = max(320, min(max_dim, width))
+        height = max(320, min(max_dim, height))
+        return f"{width}x{height}", width, height
+
     def kpi_row_1x4(slide, tiles: List[Tuple[str, str]], x0, y0, w, h):
         gapx = 0.20
         cell_w = (w - gapx * 3) / 4
@@ -1801,7 +1981,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     bauten_imgs = st.session_state.get("bauten_imgs", [])
     floorplans = st.session_state.get("floorplans", [])
 
-    deck_buf = image_fill_box_no_round(deckbild, 3200, 2100) if deckbild else None
+    deck_buf = fit_image_cover(deckbild, 3200, 2100) if deckbild else None
     visu_list_uploads = uniq_by_content([u for u in (visu_imgs or []) if u])
     all_visus = visu_list_uploads[:]
 
@@ -1821,8 +2001,8 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     image_y = TOP_H
     image_h = H - TOP_H
-    add_picture(s1, deck_buf, 0, image_y, W, image_h,
-                placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+    safe_add_image(s1, deck_buf, 0, image_y, W, image_h,
+                   placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
     info_w, info_h = 5.20, 1.18
     info_x, info_y = CONTENT_X + 0.25, 5.90
@@ -1926,20 +2106,20 @@ def build_pptx() -> Tuple[BytesIO, str]:
     each_h = (inner_rh - img_gap) / 2
 
     rect(s2, inner_rx, inner_ry, inner_rw, each_h, fill=TILE, line=LINEC, lw=1)
-    add_picture(s2, deck_buf, inner_rx + 0.06, inner_ry + 0.06, inner_rw - 0.12, each_h - 0.12,
-                placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+    safe_add_image(s2, deck_buf, inner_rx + 0.06, inner_ry + 0.06, inner_rw - 0.12, each_h - 0.12,
+                   placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
-    v2 = image_fill_box_no_round(all_visus[0], 3200, 1800) if len(all_visus) >= 1 else None
+    v2 = fit_image_cover(all_visus[0], 3200, 1800) if len(all_visus) >= 1 else None
     rect(s2, inner_rx, inner_ry + each_h + img_gap, inner_rw, each_h, fill=TILE, line=LINEC, lw=1)
-    add_picture(s2, v2, inner_rx + 0.06, inner_ry + each_h + img_gap + 0.06, inner_rw - 0.12, each_h - 0.12,
-                placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+    safe_add_image(s2, v2, inner_rx + 0.06, inner_ry + each_h + img_gap + 0.06, inner_rw - 0.12, each_h - 0.12,
+                   placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
     # Slide 3/4 - Makro / Mikro
     lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
     macro_pois = pick_pois_for_macro(lat, lng)
     micro_pois = pick_pois_for_micro(lat, lng)
 
-    def info_left_map_right(slide, title_txt, sub_txt, zoom, pois, prompt_txt, show_distances=True):
+    def info_left_map_right(slide, title_txt, sub_txt, zoom, pois, prompt_txt, show_distances=True, split_map=False, wow_img: Optional[BytesIO] = None):
         header2(slide, title_txt, sub_txt)
 
         left_w = 5.85
@@ -1963,8 +2143,36 @@ def build_pptx() -> Tuple[BytesIO, str]:
         draw_poi_list_vertical(slide, list_x, list_y, list_w, list_h, pois, PALETTE)
 
         rect(slide, right_x, 1.35, right_w, 5.90, fill=SOFT, line=LINEC, lw=1)
-        mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, show_distances=bool(show_distances))
-        add_picture(slide, mp, right_x + 0.10, 1.45, right_w - 0.20, 5.70)
+        slot_x = right_x + 0.10
+        slot_y = 1.45
+        slot_w = right_w - 0.20
+        slot_h = 5.70
+        if split_map:
+            half_h = slot_h / 2.0
+            size_top, w_px_top, h_px_top = mapbox_size_for_slot(slot_w, half_h)
+            mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, show_distances=bool(show_distances), size=size_top, scale=2)
+            top_img = fit_image_cover(mp, w_px_top * 2, h_px_top * 2) if mp else None
+            rect(slide, slot_x, slot_y, slot_w, half_h, fill=TILE, line=LINEC, lw=1)
+            safe_add_image(slide, top_img, slot_x + 0.03, slot_y + 0.03, slot_w - 0.06, half_h - 0.06,
+                           placeholder_text="Karte nicht verfügbar.", placeholder_color=GREY)
+
+            size_bottom, w_px_bottom, h_px_bottom = mapbox_size_for_slot(slot_w, half_h)
+            if not wow_img:
+                wow_img = render_3d_snapshot(lat, lng, zoom=zoom, target_w=w_px_bottom * 2, target_h=h_px_bottom * 2)
+            if not wow_img:
+                wow_img = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=[], show_distances=False, size=size_bottom, scale=2)
+            wow_fit = fit_image_cover(wow_img, w_px_bottom * 2, h_px_bottom * 2) if wow_img else None
+            rect(slide, slot_x, slot_y + half_h, slot_w, half_h, fill=TILE, line=LINEC, lw=1)
+            safe_add_image(slide, wow_fit, slot_x + 0.03, slot_y + half_h + 0.03, slot_w - 0.06, half_h - 0.06,
+                           placeholder_text="3D-Ansicht nicht verfügbar.", placeholder_color=GREY)
+        else:
+            size_map, w_px, h_px = mapbox_size_for_slot(slot_w, slot_h)
+            mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, show_distances=bool(show_distances), size=size_map, scale=2)
+            mp_fit = fit_image_cover(mp, w_px * 2, h_px * 2) if mp else None
+            safe_add_image(slide, mp_fit, slot_x, slot_y, slot_w, slot_h,
+                           placeholder_text="Karte nicht verfügbar.", placeholder_color=GREY)
+
+    is_bestand_export = "bestand" in (st.session_state.projektart or "").lower()
 
     s3 = prs.slides.add_slide(prs.slide_layouts[6])
     macro_prompt = (
@@ -1996,6 +2204,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
         pois=micro_pois,
         prompt_txt=micro_prompt,
         show_distances=bool(st.session_state.micro_show_markers),
+        split_map=bool(is_bestand_export),
     )
 
     # Flurkarte
@@ -2003,9 +2212,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
         s5 = prs.slides.add_slide(prs.slide_layouts[6])
         header2(s5, "Aktuelle Flurkarte", f"{st.session_state.city} - {st.session_state.street_full}")
         rect(s5, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
-        pic = image_fill_box_no_round(flurkarte, 3600, 2200)
+        pic = fit_image_contain(flurkarte, 3600, 2200)
         rect(s5, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
-        add_picture(s5, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
+        safe_add_image(s5, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
 
     # Galleries
     def gallery_construction(title_txt: str, uploads: List):
@@ -2047,8 +2256,8 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 x = x0 + c * (cell_w + gapg) + shift
                 y = y0 + r * (cell_h + gapg)
                 rect(s, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
-                pic = image_fill_box_no_round(batch[i], int(cell_w * 1000), int(cell_h * 1000))
-                add_picture(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
+                pic = fit_image_cover(batch[i], int(cell_w * 1000), int(cell_h * 1000))
+                safe_add_image(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
     def gallery_visuals_hero(title_txt: str, deck: Optional[BytesIO], uploads: List):
         vis = []
@@ -2092,8 +2301,8 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 y = y0b + r * (cell_h + gapb)
                 rect(sN, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
                 inner_pad = 0.04 if (first_batch and i == 0) else 0.06
-                img = image_fill_box_no_round(batch[i], int(cell_w * 1000), int(cell_h * 1000))
-                add_picture(sN, img, x + inner_pad, y + inner_pad, cell_w - (inner_pad * 2), cell_h - (inner_pad * 2))
+                img = fit_image_cover(batch[i], int(cell_w * 1000), int(cell_h * 1000))
+                safe_add_image(sN, img, x + inner_pad, y + inner_pad, cell_w - (inner_pad * 2), cell_h - (inner_pad * 2))
             first_batch = False
 
     if bauten_imgs:
@@ -2112,8 +2321,8 @@ def build_pptx() -> Tuple[BytesIO, str]:
             header2(s, "Grundriss", f"{st.session_state.city} - {st.session_state.street_full}")
             rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
             rect(s, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
-            pic = image_fill_box_no_round(fp, 3600, 2200)
-            add_picture(s, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
+            pic = fit_image_contain(fp, 3600, 2200)
+            safe_add_image(s, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
 
     # Letzte Folie
     org_left_text_de = (
@@ -2161,10 +2370,10 @@ def build_pptx() -> Tuple[BytesIO, str]:
     )
 
     if org_diagram_buf:
-        dimg = image_fill_box_no_round(org_diagram_buf, 3000, 1800)
+        dimg = fit_image_cover(org_diagram_buf, 3000, 1800)
         inner_pad = 0.10
         rect(s_last, right_x + inner_pad, top_y + inner_pad, col_w - 2 * inner_pad, top_h - 2 * inner_pad, fill=TILE, line=LINEC, lw=1)
-        add_picture(s_last, dimg, right_x + inner_pad + 0.05, top_y + inner_pad + 0.05, col_w - 2 * inner_pad - 0.10, top_h - 2 * inner_pad - 0.10)
+        safe_add_image(s_last, dimg, right_x + inner_pad + 0.05, top_y + inner_pad + 0.05, col_w - 2 * inner_pad - 0.10, top_h - 2 * inner_pad - 0.10)
     else:
         add_textbox(s_last, right_x + pad_in, top_y + (top_h / 2) - 0.25, col_w - 2 * pad_in, 0.5,
                     "Organigramm fehlt in /assets/organigramm.*", size=12.0, color=GREY, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
@@ -2184,9 +2393,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
         img_buf = ref_imgs_bufs[i] if i < len(ref_imgs_bufs) else None
         if img_buf:
-            pic = image_fill_box_no_round(img_buf, 2400, 1500)
+            pic = fit_image_cover(img_buf, 2400, 1500)
             pad_img = 0.12
-            add_picture(s_last, pic, x + pad_img, y + pad_img, card_w - 2 * pad_img, card_h - 2 * pad_img)
+            safe_add_image(s_last, pic, x + pad_img, y + pad_img, card_w - 2 * pad_img, card_h - 2 * pad_img)
         else:
             add_textbox(s_last, x + 0.12, y + (card_h / 2) - 0.2, card_w - 0.24, 0.4,
                         "Kein Bild vorhanden.", size=10.5, color=GREY, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
