@@ -3,14 +3,14 @@ from typing import Optional
 
 import streamlit.components.v1 as components
 
-_FRONTEND_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "frontend"))
+_FRONTEND_DIR = os.path.join(os.path.dirname(__file__), "frontend")
+
 _component = components.declare_component(
-    "cosimo_3d_cam_component",
+    "cosimo_3d_cam",
     path=_FRONTEND_DIR,
 )
 
-
-def cosimo_3d_cam_(
+def cosimo_3d_cam(
     token: str,
     lat: float,
     lng: float,
