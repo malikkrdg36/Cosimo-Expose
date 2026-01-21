@@ -4,7 +4,6 @@
 import os
 import base64
 import streamlit as st
-import streamlit.components.v1 as components
 import time
 import uuid
 
@@ -165,7 +164,8 @@ from io import BytesIO
 from typing import List, Dict, Tuple, Optional
 from datetime import datetime
 from zoneinfo import ZoneInfo
-
+from cosimo_3d_cam_component import cosimo_3d_cam_component
+    
 from PIL import Image as PILImage
 from PIL import ImageDraw, ImageFont
 
@@ -350,6 +350,8 @@ try:
     MAPBOX_KEY = st.secrets["MAPBOX_API_KEY"]
 except Exception:
     MAPBOX_KEY = (os.getenv("MAPBOX_API_KEY") or "").strip()
+
+MAPBOX_STYLE_ID = "mapbox/satellite-streets-v12"
 
 client = OpenAI(api_key=OPENAI_KEY)
 
@@ -608,11 +610,22 @@ def render_3d_snapshot(lat: float, lng: float, zoom: int, target_w: int, target_
     width = max(320, min(max_dim, width))
     height = max(320, min(max_dim, height))
     scale_suffix = "@2x"
-    bearing = 28
-    pitch = 60
+    cam = st.session_state.get("micro3d_cam") or {}
+    if cam:
+        try:
+            center_lng, center_lat = cam.get("center", [lng, lat])
+        except (TypeError, ValueError):
+            center_lng, center_lat = lng, lat
+        zoom = cam.get("zoom", zoom)
+        bearing = cam.get("bearing", 25)
+        pitch = cam.get("pitch", 60)
+    else:
+        center_lng, center_lat = lng, lat
+        bearing = 25
+        pitch = 60
     url = (
-        "https://api.mapbox.com/styles/v1/mapbox/satellite-streets-v12/static/"
-        f"{lng},{lat},{int(zoom)},{bearing},{pitch}/{width}x{height}{scale_suffix}"
+        f"https://api.mapbox.com/styles/v1/{MAPBOX_STYLE_ID}/static/"
+        f"{center_lng},{center_lat},{float(zoom)},{bearing},{pitch}/{width}x{height}{scale_suffix}"
     )
     try:
         r = requests.get(url, params={"access_token": MAPBOX_KEY}, timeout=25)
@@ -647,7 +660,7 @@ def render_3d_preview_html(lat: float, lng: float, zoom: int, height_px: int = 3
       mapboxgl.accessToken = "{token}";
       const map = new mapboxgl.Map({{
         container: "cosimo-3d-map",
-        style: "mapbox://styles/mapbox/satellite-streets-v12",
+        style: "mapbox://styles/{MAPBOX_STYLE_ID}",
         center: [{lng}, {lat}],
         zoom: {zoom},
         bearing: 25,
@@ -1428,6 +1441,7 @@ ss_init("city", "")
 ss_init("district", "")
 ss_init("projektart", "Neubau - Mixed Use")
 ss_init("enable_3d_map", False)
+ss_init("micro3d_cam", None)
 
 ss_init("macro_zoom", 9)
 ss_init("micro_zoom", 17)
@@ -1543,7 +1557,31 @@ if st.session_state.step == 1:
             mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
             st.image(mi, use_container_width=True)
             if st.session_state.enable_3d_map and MAPBOX_KEY:
-                components.html(render_3d_preview_html(lat, lng, zoom=int(st.session_state.micro_zoom)), height=360, scrolling=False)
+                cam = st.session_state.get("micro3d_cam")
+                if cam:
+                    init_lng, init_lat = cam.get("center", [lng, lat])
+                    init_zoom = cam.get("zoom", st.session_state.micro_zoom)
+                    init_bearing = cam.get("bearing", 25)
+                    init_pitch = cam.get("pitch", 60)
+                else:
+                    init_lng, init_lat = lng, lat
+                    init_zoom = st.session_state.micro_zoom
+                    init_bearing = 25
+                    init_pitch = 60
+                cam_value = cosimo_3d_cam_component(
+                    token=MAPBOX_KEY,
+                    lat=init_lat,
+                    lng=init_lng,
+                    zoom=float(init_zoom),
+                    bearing=float(init_bearing),
+                    pitch=float(init_pitch),
+                    height=360,
+                    site_lat=lat,
+                    site_lng=lng,
+                    style_id=MAPBOX_STYLE_ID,
+                )
+                if cam_value:
+                    st.session_state.micro3d_cam = cam_value
 
     except Exception as e:
         st.error(f"Karten-Vorschau nicht möglich: {e}")
