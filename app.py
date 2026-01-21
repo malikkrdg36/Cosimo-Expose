@@ -6,6 +6,7 @@ import base64
 import streamlit as st
 import streamlit.components.v1 as components
 import time
+import uuid
 
 LOGIN_USER = "cosimo"
 LOGIN_PASS = "cs"
@@ -552,6 +553,43 @@ def full_address_for_maps(street_full: str, city: str) -> str:
     city = (city or "").strip()
     return f"{street_full}, {city}".strip().strip(",")
 
+def format_suggestion(description: str) -> str:
+    raw = (description or "").strip()
+    if not raw:
+        return raw
+    cleaned = raw.replace(", Deutschland", "").strip()
+    cleaned = re.sub(r"\s*,\s*", ", ", cleaned).strip(" ,")
+    parts = [p.strip() for p in cleaned.split(",") if p.strip()]
+    if len(parts) >= 2:
+        first, second = parts[0], parts[1]
+        if len(parts) > 2 and not re.search(r"\b\d{5}\b", second):
+            parts = [first, second]
+        elif len(parts) > 2 and re.search(r"\b\d{5}\b", second):
+            parts = [first, second]
+        cleaned = ", ".join(parts).strip(" ,")
+    return cleaned or raw
+
+def parse_address_components(components: List[Dict]) -> Dict[str, str]:
+    def pick_component(type_name: str) -> str:
+        for comp in components or []:
+            types = comp.get("types") or []
+            if type_name in types:
+                return (comp.get("long_name") or "").strip()
+        return ""
+
+    street_number = pick_component("street_number")
+    route = pick_component("route")
+    locality = pick_component("locality") or pick_component("postal_town") or pick_component("administrative_area_level_3")
+    postal_code = pick_component("postal_code")
+    district = pick_component("sublocality_level_1") or pick_component("sublocality") or pick_component("neighborhood")
+    street_full = f"{route} {street_number}".strip()
+    return {
+        "street_full": street_full,
+        "city": locality,
+        "district": district,
+        "zip": postal_code,
+    }
+
 # ============================================================
 # GOOGLE MAPS HELPERS (Deutsch)
 # ============================================================
@@ -672,6 +710,60 @@ def geocode(address: str) -> Tuple[float, float, str]:
     res = data["results"][0]
     loc = res["geometry"]["location"]
     return float(loc["lat"]), float(loc["lng"]), res.get("formatted_address", address)
+
+def places_autocomplete(query: str, sessiontoken: str) -> List[Dict[str, str]]:
+    if not query:
+        return []
+    url = "https://maps.googleapis.com/maps/api/place/autocomplete/json"
+    params = {
+        "input": query,
+        "key": GMAPS_KEY,
+        "language": "de",
+        "components": "country:de",
+        "types": "address",
+    }
+    if sessiontoken:
+        params["sessiontoken"] = sessiontoken
+    try:
+        data = gmaps_get(url, params)
+    except Exception:
+        return []
+    status = data.get("status")
+    if status not in ("OK", "ZERO_RESULTS"):
+        return []
+    return [{"description": p.get("description", ""), "place_id": p.get("place_id", "")} for p in data.get("predictions", [])]
+
+def place_details(place_id: str, sessiontoken: str) -> Dict:
+    if not place_id:
+        return {}
+    url = "https://maps.googleapis.com/maps/api/place/details/json"
+    params = {
+        "place_id": place_id,
+        "key": GMAPS_KEY,
+        "language": "de",
+        "fields": "geometry,address_component,formatted_address",
+    }
+    if sessiontoken:
+        params["sessiontoken"] = sessiontoken
+    data = gmaps_get(url, params)
+    if data.get("status") != "OK":
+        raise RuntimeError(f"Place Details fehlgeschlagen: {data.get('status')}")
+    return data.get("result", {}) or {}
+
+def resolve_location_for_maps() -> Tuple[float, float, str]:
+    place_id = (st.session_state.get("place_id") or "").strip()
+    if place_id:
+        cache = st.session_state.get("place_details_cache", {})
+        details = cache.get(place_id)
+        if not details:
+            details = place_details(place_id, st.session_state.get("places_sessiontoken", ""))
+            cache[place_id] = details
+            st.session_state.place_details_cache = cache
+        loc = (details.get("geometry") or {}).get("location") or {}
+        if "lat" not in loc or "lng" not in loc:
+            raise RuntimeError("Place Details ohne Koordinaten.")
+        return float(loc["lat"]), float(loc["lng"]), details.get("formatted_address", "")
+    return geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
 
 def places_nearby(lat: float, lng: float, place_type: str, radius: int, max_results: int):
     url = "https://maps.googleapis.com/maps/api/place/nearbysearch/json"
@@ -1346,6 +1438,70 @@ if st.session_state.step == 1:
     a1, a3, a4 = st.columns([1.55, 1.0, 1.0], gap="large")
     with a1:
         st.session_state.street_full = st.text_input("Straße inkl. Hausnummer", value=st.session_state.street_full)
+        ss_init("place_id", "")
+        ss_init("zip", "")
+        ss_init("places_sessiontoken", "")
+        ss_init("last_selected_place_id", "")
+        ss_init("place_details_cache", {})
+        ss_init("last_places_query", "")
+        ss_init("last_places_query_ts", 0.0)
+        ss_init("last_places_suggestions", [])
+        ss_init("place_lat", None)
+        ss_init("place_lng", None)
+
+        street_query = (st.session_state.street_full or "").strip()
+        suggestions = []
+        if len(street_query) >= 4:
+            if not st.session_state.places_sessiontoken:
+                st.session_state.places_sessiontoken = uuid.uuid4().hex
+            now = time.monotonic()
+            if (
+                street_query == st.session_state.last_places_query
+                and now - float(st.session_state.last_places_query_ts) < 0.4
+            ):
+                suggestions = st.session_state.last_places_suggestions
+            else:
+                suggestions = places_autocomplete(street_query, st.session_state.places_sessiontoken)
+                st.session_state.last_places_query = street_query
+                st.session_state.last_places_query_ts = now
+                st.session_state.last_places_suggestions = suggestions
+
+        if len(suggestions) >= 2:
+            options = []
+            for s in suggestions:
+                label = format_suggestion(s.get("description", ""))
+                place_id = s.get("place_id", "")
+                if label and place_id:
+                    options.append({"label": label, "place_id": place_id})
+            if options:
+                labels = [o["label"] for o in options]
+                selected_label = st.selectbox("Adresse auswählen", labels, index=None, placeholder="Adresse auswählen")
+                if selected_label:
+                    selected = next((o for o in options if o["label"] == selected_label), None)
+                    new_place_id = (selected or {}).get("place_id", "")
+                    if new_place_id and new_place_id != st.session_state.last_selected_place_id:
+                        try:
+                            details = place_details(new_place_id, st.session_state.places_sessiontoken)
+                        except Exception:
+                            details = {}
+                        if details:
+                            parsed = parse_address_components(details.get("address_components", []))
+                            if parsed.get("street_full"):
+                                st.session_state.street_full = parsed["street_full"]
+                            if parsed.get("city"):
+                                st.session_state.city = parsed["city"]
+                            if parsed.get("district"):
+                                st.session_state.district = parsed["district"]
+                            st.session_state.zip = parsed.get("zip", "")
+                            st.session_state.place_id = new_place_id
+                            st.session_state.last_selected_place_id = new_place_id
+                            st.session_state.place_details_cache[new_place_id] = details
+                            loc = (details.get("geometry") or {}).get("location") or {}
+                            if "lat" in loc and "lng" in loc:
+                                st.session_state.place_lat = float(loc.get("lat"))
+                                st.session_state.place_lng = float(loc.get("lng"))
+                            st.session_state.places_sessiontoken = uuid.uuid4().hex
+                            st.rerun()
     with a3:
         st.session_state.city = st.text_input("Stadt", value=st.session_state.city)
     with a4:
@@ -1371,7 +1527,7 @@ if st.session_state.step == 1:
     card_start("Karten-Vorschau", "Vorschau entspricht der PowerPoint (Hybrid-Karte).")
 
     try:
-        lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
+        lat, lng, _ = resolve_location_for_maps()
         macro_pois = pick_pois_for_macro(lat, lng)
         micro_pois = pick_pois_for_micro(lat, lng)
 
@@ -2115,7 +2271,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
                    placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
     # Slide 3/4 - Makro / Mikro
-    lat, lng, _ = geocode(full_address_for_maps(st.session_state.street_full, st.session_state.city))
+    lat, lng, _ = resolve_location_for_maps()
     macro_pois = pick_pois_for_macro(lat, lng)
     micro_pois = pick_pois_for_micro(lat, lng)
 
