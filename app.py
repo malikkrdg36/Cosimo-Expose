@@ -555,6 +555,109 @@ def full_address_for_maps(street_full: str, city: str) -> str:
 # ============================================================
 # GOOGLE MAPS HELPERS (Deutsch)
 # ============================================================
+def render_3d_snapshot(lat: float, lng: float, zoom: int, target_w: int, target_h: int) -> Optional[BytesIO]:
+    # Mapbox: MAPBOX_ACCESS_TOKEN muss gesetzt sein (Secrets/ENV).
+    if not MAPBOX_KEY:
+        return None
+    max_dim = 1280
+    ratio = target_w / target_h if target_h else 1.0
+    if ratio >= 1:
+        width = max_dim
+        height = int(round(max_dim / ratio))
+    else:
+        height = max_dim
+        width = int(round(max_dim * ratio))
+    width = max(320, min(max_dim, width))
+    height = max(320, min(max_dim, height))
+    scale_suffix = "@2x"
+    bearing = 28
+    pitch = 60
+    url = (
+        "https://api.mapbox.com/styles/v1/mapbox/satellite-streets-v12/static/"
+        f"{lng},{lat},{int(zoom)},{bearing},{pitch}/{width}x{height}{scale_suffix}"
+    )
+    try:
+        r = requests.get(url, params={"access_token": MAPBOX_KEY}, timeout=25)
+        if r.status_code != 200 or not r.content:
+            return None
+        img = PILImage.open(BytesIO(r.content)).convert("RGBA")
+        draw = ImageDraw.Draw(img)
+        cx, cy = img.width // 2, img.height // 2
+        ring_r = max(18, int(min(img.width, img.height) * 0.04))
+        draw.ellipse((cx - ring_r - 6, cy - ring_r - 6, cx + ring_r + 6, cy + ring_r + 6), fill=(255, 255, 255, 210))
+        draw.ellipse((cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r), outline=(224, 5, 24, 255), width=5)
+        draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=(224, 5, 24, 255))
+        buf = BytesIO()
+        img.save(buf, format="PNG")
+        buf.seek(0)
+        return buf
+    except Exception:
+        return None
+
+def render_3d_preview_html(lat: float, lng: float, zoom: int, height_px: int = 360) -> str:
+    # Google Photorealistic 3D Tiles (falls genutzt): Geocoding API + Map Tiles API/Photorealistic 3D Tiles + Billing aktiv.
+    # Aktuell: Fallback via Mapbox GL 3D.
+    token = MAPBOX_KEY or ""
+    zoom = int(max(12, min(19, zoom)))
+    return f"""
+    <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet" />
+    <div style="position:relative;width:100%;padding-top:56.25%;border-radius:12px;overflow:hidden;border:1px solid rgba(0,0,0,0.08);">
+      <div id="cosimo-3d-map" style="position:absolute;inset:0;"></div>
+    </div>
+    <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+    <script>
+      mapboxgl.accessToken = "{token}";
+      const map = new mapboxgl.Map({{
+        container: "cosimo-3d-map",
+        style: "mapbox://styles/mapbox/satellite-streets-v12",
+        center: [{lng}, {lat}],
+        zoom: {zoom},
+        bearing: 25,
+        pitch: 60,
+        antialias: true
+      }});
+      map.addControl(new mapboxgl.NavigationControl(), "top-right");
+      map.on("style.load", () => {{
+        map.addLayer({{
+          id: "3d-buildings",
+          source: "composite",
+          "source-layer": "building",
+          filter: ["==", "extrude", "true"],
+          type: "fill-extrusion",
+          minzoom: 14,
+          paint: {{
+            "fill-extrusion-color": "#d9d9d9",
+            "fill-extrusion-height": ["get", "height"],
+            "fill-extrusion-base": ["get", "min_height"],
+            "fill-extrusion-opacity": 0.85
+          }}
+        }});
+        map.addSource("site-point", {{
+          type: "geojson",
+          data: {{
+            type: "FeatureCollection",
+            features: [{{
+              type: "Feature",
+              geometry: {{ type: "Point", coordinates: [{lng}, {lat}] }}
+            }}]
+          }}
+        }});
+        map.addLayer({{
+          id: "site-ring",
+          type: "circle",
+          source: "site-point",
+          paint: {{
+            "circle-radius": 14,
+            "circle-color": "rgba(224,5,24,0.25)",
+            "circle-stroke-width": 3,
+            "circle-stroke-color": "#E00518"
+          }}
+        }});
+        new mapboxgl.Marker({{ color: "#E00518" }}).setLngLat([{lng}, {lat}]).addTo(map);
+      }});
+    </script>
+    """
+
 def gmaps_get(url, params, timeout=25):
     r = requests.get(url, params=params, timeout=timeout)
     if r.status_code != 200:
@@ -1726,109 +1829,6 @@ def safe_add_image(slide, img_buf: Optional[BytesIO], x, y, w, h, placeholder_te
         return None
     img_buf.seek(0)
     return slide.shapes.add_picture(img_buf, Inches(x), Inches(y), width=Inches(w), height=Inches(h))
-
-def render_3d_snapshot(lat: float, lng: float, zoom: int, target_w: int, target_h: int) -> Optional[BytesIO]:
-    # Mapbox: MAPBOX_ACCESS_TOKEN muss gesetzt sein (Secrets/ENV).
-    if not MAPBOX_KEY:
-        return None
-    max_dim = 1280
-    ratio = target_w / target_h if target_h else 1.0
-    if ratio >= 1:
-        width = max_dim
-        height = int(round(max_dim / ratio))
-    else:
-        height = max_dim
-        width = int(round(max_dim * ratio))
-    width = max(320, min(max_dim, width))
-    height = max(320, min(max_dim, height))
-    scale_suffix = "@2x"
-    bearing = 28
-    pitch = 60
-    url = (
-        "https://api.mapbox.com/styles/v1/mapbox/satellite-streets-v12/static/"
-        f"{lng},{lat},{int(zoom)},{bearing},{pitch}/{width}x{height}{scale_suffix}"
-    )
-    try:
-        r = requests.get(url, params={"access_token": MAPBOX_KEY}, timeout=25)
-        if r.status_code != 200 or not r.content:
-            return None
-        img = PILImage.open(BytesIO(r.content)).convert("RGBA")
-        draw = ImageDraw.Draw(img)
-        cx, cy = img.width // 2, img.height // 2
-        ring_r = max(18, int(min(img.width, img.height) * 0.04))
-        draw.ellipse((cx - ring_r - 6, cy - ring_r - 6, cx + ring_r + 6, cy + ring_r + 6), fill=(255, 255, 255, 210))
-        draw.ellipse((cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r), outline=(224, 5, 24, 255), width=5)
-        draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=(224, 5, 24, 255))
-        buf = BytesIO()
-        img.save(buf, format="PNG")
-        buf.seek(0)
-        return buf
-    except Exception:
-        return None
-
-def render_3d_preview_html(lat: float, lng: float, zoom: int, height_px: int = 360) -> str:
-    # Google Photorealistic 3D Tiles (falls genutzt): Geocoding API + Map Tiles API/Photorealistic 3D Tiles + Billing aktiv.
-    # Aktuell: Fallback via Mapbox GL 3D.
-    token = MAPBOX_KEY or ""
-    zoom = int(max(12, min(19, zoom)))
-    return f"""
-    <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet" />
-    <div style="position:relative;width:100%;padding-top:56.25%;border-radius:12px;overflow:hidden;border:1px solid rgba(0,0,0,0.08);">
-      <div id="cosimo-3d-map" style="position:absolute;inset:0;"></div>
-    </div>
-    <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
-    <script>
-      mapboxgl.accessToken = "{token}";
-      const map = new mapboxgl.Map({{
-        container: "cosimo-3d-map",
-        style: "mapbox://styles/mapbox/satellite-streets-v12",
-        center: [{lng}, {lat}],
-        zoom: {zoom},
-        bearing: 25,
-        pitch: 60,
-        antialias: true
-      }});
-      map.addControl(new mapboxgl.NavigationControl(), "top-right");
-      map.on("style.load", () => {{
-        map.addLayer({{
-          id: "3d-buildings",
-          source: "composite",
-          "source-layer": "building",
-          filter: ["==", "extrude", "true"],
-          type: "fill-extrusion",
-          minzoom: 14,
-          paint: {{
-            "fill-extrusion-color": "#d9d9d9",
-            "fill-extrusion-height": ["get", "height"],
-            "fill-extrusion-base": ["get", "min_height"],
-            "fill-extrusion-opacity": 0.85
-          }}
-        }});
-        map.addSource("site-point", {{
-          type: "geojson",
-          data: {{
-            type: "FeatureCollection",
-            features: [{{
-              type: "Feature",
-              geometry: {{ type: "Point", coordinates: [{lng}, {lat}] }}
-            }}]
-          }}
-        }});
-        map.addLayer({{
-          id: "site-ring",
-          type: "circle",
-          source: "site-point",
-          paint: {{
-            "circle-radius": 14,
-            "circle-color": "rgba(224,5,24,0.25)",
-            "circle-stroke-width": 3,
-            "circle-stroke-color": "#E00518"
-          }}
-        }});
-        new mapboxgl.Marker({{ color: "#E00518" }}).setLngLat([{lng}, {lat}]).addTo(map);
-      }});
-    </script>
-    """
 
 def build_company_lines_for_businesscard(managing_director: str) -> List[str]:
     lines = []
