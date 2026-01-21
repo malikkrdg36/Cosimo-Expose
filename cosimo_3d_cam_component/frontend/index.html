@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <link
+      href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css"
+      rel="stylesheet"
+    />
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+      }
+      #cosimo-3d-map {
+        width: 100%;
+        height: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="cosimo-3d-map"></div>
+    <script src="https://unpkg.com/streamlit-component-lib/dist/index.js"></script>
+    <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+    <script>
+      let map;
+      let lastArgs = "";
+      let moveTimer = null;
+
+      function sendCam() {
+        if (!map) {
+          return;
+        }
+        const center = map.getCenter();
+        const payload = {
+          center: [center.lng, center.lat],
+          zoom: map.getZoom(),
+          bearing: map.getBearing(),
+          pitch: map.getPitch(),
+        };
+        Streamlit.setComponentValue(payload);
+      }
+
+      function scheduleSend() {
+        if (moveTimer) {
+          clearTimeout(moveTimer);
+        }
+        moveTimer = setTimeout(() => {
+          sendCam();
+        }, 300);
+      }
+
+      function addLayers(siteLng, siteLat) {
+        if (!map.getLayer("3d-buildings")) {
+          map.addLayer({
+            id: "3d-buildings",
+            source: "composite",
+            "source-layer": "building",
+            filter: ["==", "extrude", "true"],
+            type: "fill-extrusion",
+            minzoom: 14,
+            paint: {
+              "fill-extrusion-color": "#d9d9d9",
+              "fill-extrusion-height": ["get", "height"],
+              "fill-extrusion-base": ["get", "min_height"],
+              "fill-extrusion-opacity": 0.85,
+            },
+          });
+        }
+        if (!map.getSource("site-point")) {
+          map.addSource("site-point", {
+            type: "geojson",
+            data: {
+              type: "FeatureCollection",
+              features: [
+                {
+                  type: "Feature",
+                  geometry: { type: "Point", coordinates: [siteLng, siteLat] },
+                },
+              ],
+            },
+          });
+        }
+        if (!map.getLayer("site-ring")) {
+          map.addLayer({
+            id: "site-ring",
+            type: "circle",
+            source: "site-point",
+            paint: {
+              "circle-radius": 14,
+              "circle-color": "rgba(224,5,24,0.25)",
+              "circle-stroke-width": 3,
+              "circle-stroke-color": "#E00518",
+            },
+          });
+        }
+        new mapboxgl.Marker({ color: "#E00518" })
+          .setLngLat([siteLng, siteLat])
+          .addTo(map);
+      }
+
+      function initMap(args) {
+        const token = args.token || "";
+        const styleId = args.style_id || "mapbox/standard";
+        const styleUrl = `mapbox://styles/${styleId}`;
+        mapboxgl.accessToken = token;
+        const container = document.getElementById("cosimo-3d-map");
+        const height = args.height || 360;
+        container.style.height = `${height}px`;
+
+        if (map) {
+          map.remove();
+          map = null;
+        }
+
+        map = new mapboxgl.Map({
+          container,
+          style: styleUrl,
+          center: [args.lng, args.lat],
+          zoom: args.zoom,
+          bearing: args.bearing || 0,
+          pitch: args.pitch || 0,
+          antialias: true,
+        });
+        map.addControl(new mapboxgl.NavigationControl(), "top-right");
+        map.on("style.load", () => {
+          const siteLng = args.site_lng ?? args.lng;
+          const siteLat = args.site_lat ?? args.lat;
+          addLayers(siteLng, siteLat);
+          sendCam();
+        });
+        map.on("moveend", scheduleSend);
+      }
+
+      function onRender(event) {
+        const args = event.detail.args || {};
+        Streamlit.setFrameHeight(args.height || 360);
+        const serialized = JSON.stringify(args);
+        if (serialized !== lastArgs) {
+          lastArgs = serialized;
+          initMap(args);
+        }
+      }
+
+      Streamlit.events.addEventListener(Streamlit.RENDER_EVENT, onRender);
+      Streamlit.setComponentReady();
+    </script>
+  </body>
+</html>
