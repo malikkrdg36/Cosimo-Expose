@@ -557,17 +557,17 @@ def format_suggestion(description: str) -> str:
     raw = (description or "").strip()
     if not raw:
         return raw
-    cleaned = raw.replace(", Deutschland", "").strip()
+    cleaned = re.sub(r",?\s*Deutschland\s*$", "", raw, flags=re.I).strip()
     cleaned = re.sub(r"\s*,\s*", ", ", cleaned).strip(" ,")
     parts = [p.strip() for p in cleaned.split(",") if p.strip()]
+    if not parts:
+        return raw
+    zip_part = next((p for p in parts if re.search(r"\b\d{5}\b", p)), "")
+    if zip_part:
+        return f"{parts[0]}, {zip_part}".strip(" ,")
     if len(parts) >= 2:
-        first, second = parts[0], parts[1]
-        if len(parts) > 2 and not re.search(r"\b\d{5}\b", second):
-            parts = [first, second]
-        elif len(parts) > 2 and re.search(r"\b\d{5}\b", second):
-            parts = [first, second]
-        cleaned = ", ".join(parts).strip(" ,")
-    return cleaned or raw
+        return f"{parts[0]}, {parts[1]}".strip(" ,")
+    return parts[0]
 
 def parse_address_components(components: List[Dict]) -> Dict[str, str]:
     def pick_component(type_name: str) -> str:
@@ -1204,7 +1204,7 @@ def add_3d_value(
 # ============================================================
 # PPTX TABLE BORDER
 # ============================================================
-def _set_cell_border(cell, color="C8C8C8", width="12700"):
+def _set_cell_border(cell, color="000000", width="3175"):
     tc = cell._tc
     tcPr = tc.get_or_add_tcPr()
     for edge in ("a:lnL", "a:lnR", "a:lnT", "a:lnB"):
@@ -1235,7 +1235,7 @@ def add_table(
     slide, x, y, w, h, rows: List[List[str]],
     header_fill=TABLE_GREY, header_text=RGBColor(255, 255, 255),
     zebra_a=RGBColor(255, 255, 255), zebra_b=RGBColor(248, 248, 248),
-    text_color=RGBColor(20, 20, 20), border_hex="D0D0D0"
+    text_color=RGBColor(20, 20, 20), border_hex="000000"
 ):
     n_rows = len(rows)
     n_cols = max(len(r) for r in rows)
@@ -1274,7 +1274,7 @@ def add_table(
 
             cell.fill.solid()
             cell.fill.fore_color.rgb = header_fill if r == 0 else (zebra_a if (r % 2 == 0) else zebra_b)
-            _set_cell_border(cell, color=border_hex, width="12700")
+            _set_cell_border(cell, color=border_hex, width="3175")
     return tbl
 
 # ============================================================
@@ -1423,10 +1423,11 @@ def card_end():
 # (Hausnummerfeld entfernt -> Straße inkl. Hausnummer)
 # ============================================================
 ss_init("expose_type", "Bank")
-ss_init("street_full", "Babelsberger Straße 30/32")
-ss_init("city", "Potsdam")
-ss_init("district", "Stadtmitte")
+ss_init("street_full", "")
+ss_init("city", "")
+ss_init("district", "")
 ss_init("projektart", "Neubau - Mixed Use")
+ss_init("enable_3d_map", False)
 
 ss_init("macro_zoom", 9)
 ss_init("micro_zoom", 17)
@@ -1522,6 +1523,7 @@ if st.session_state.step == 1:
         st.session_state.macro_show_markers = st.checkbox("Makrolage: Distanzen anzeigen (1-6)", value=bool(st.session_state.macro_show_markers))
     with c2:
         st.session_state.micro_show_markers = st.checkbox("Mikrolage: Distanzen anzeigen (1-6)", value=bool(st.session_state.micro_show_markers))
+        st.session_state.enable_3d_map = st.checkbox("3D-Map", value=bool(st.session_state.enable_3d_map))
     card_end()
 
     card_start("Karten-Vorschau", "Vorschau entspricht der PowerPoint (Hybrid-Karte).")
@@ -1530,8 +1532,7 @@ if st.session_state.step == 1:
         lat, lng, _ = resolve_location_for_maps()
         macro_pois = pick_pois_for_macro(lat, lng)
         micro_pois = pick_pois_for_micro(lat, lng)
-
-        is_bestand = "bestand" in (st.session_state.projektart or "").lower()        
+    
         pL, pR = st.columns([1, 1], gap="large")
         with pL:
             st.markdown("<div class='small-muted'><b>Makrolage</b></div>", unsafe_allow_html=True)
@@ -1539,11 +1540,11 @@ if st.session_state.step == 1:
             st.image(m, use_container_width=True)
         with pR:
             st.markdown("<div class='small-muted'><b>Mikrolage</b></div>", unsafe_allow_html=True)
-            if is_bestand and MAPBOX_KEY:
+            mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
+            st.image(mi, use_container_width=True)
+            if st.session_state.enable_3d_map and MAPBOX_KEY:
                 components.html(render_3d_preview_html(lat, lng, zoom=int(st.session_state.micro_zoom)), height=360, scrolling=False)
-            else:
-                mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
-                st.image(mi, use_container_width=True)
+
     except Exception as e:
         st.error(f"Karten-Vorschau nicht möglich: {e}")
     card_end()
@@ -2328,8 +2329,6 @@ def build_pptx() -> Tuple[BytesIO, str]:
             safe_add_image(slide, mp_fit, slot_x, slot_y, slot_w, slot_h,
                            placeholder_text="Karte nicht verfügbar.", placeholder_color=GREY)
 
-    is_bestand_export = "bestand" in (st.session_state.projektart or "").lower()
-
     s3 = prs.slides.add_slide(prs.slide_layouts[6])
     macro_prompt = (
         f"Erstelle einen bankentauglichen Zusatztext zur Makrolage (120-170 Wörter) "
@@ -2360,7 +2359,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
         pois=micro_pois,
         prompt_txt=micro_prompt,
         show_distances=bool(st.session_state.micro_show_markers),
-        split_map=bool(is_bestand_export),
+        split_map=bool(st.session_state.enable_3d_map),
     )
 
     # Flurkarte
