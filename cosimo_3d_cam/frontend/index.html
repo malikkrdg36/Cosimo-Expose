@@ -180,9 +180,15 @@
           const siteLng = args.site_lng ?? args.lng;
           const siteLat = args.site_lat ?? args.lat;
           addLayers(siteLng, siteLat);
+        });
+        map.on("load", () => {
+          map.resize();
           sendCam();
         });
         map.on("moveend", scheduleSend);
+        map.on("zoomend", scheduleSend);
+        map.on("rotateend", scheduleSend);
+        map.on("pitchend", scheduleSend);
       }
 
       function onRender(event) {
