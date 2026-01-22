@@ -336,6 +336,16 @@ def get_secret(name: str) -> str:
         v = (os.getenv(name) or "").strip()
     return v
 
+def get_mapbox_token() -> str:
+    token = ""
+    try:
+        token = str(st.secrets.get("MAPBOX_API_KEY", "")).strip()
+    except Exception:
+        token = ""
+    if not token:
+        token = (os.getenv("MAPBOX_API_KEY") or "").strip()
+    return token
+
 OPENAI_KEY = get_secret("OPENAI_API_KEY")
 if not OPENAI_KEY:
     st.error("OPENAI_API_KEY ist nicht gesetzt. (Settings  Secrets oder ENV)")
@@ -346,10 +356,7 @@ if not GMAPS_KEY:
     st.error("GOOGLE_MAPS_API_KEY ist nicht gesetzt. (Settings  Secrets oder ENV)")
     st.stop()
 
-try:
-    MAPBOX_KEY = st.secrets["MAPBOX_API_KEY"]
-except Exception:
-    MAPBOX_KEY = (os.getenv("MAPBOX_API_KEY") or "").strip()
+MAPBOX_KEY = get_mapbox_token()
 
 MAPBOX_STYLE_ID = "mapbox/satellite-streets-v12"
 
@@ -1555,7 +1562,8 @@ if st.session_state.step == 1:
         with pR:
             st.markdown("<div class='small-muted'><b>Mikrolage</b></div>", unsafe_allow_html=True)
             mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
-
+            st.image(mi, use_container_width=True)
+            
     except Exception as e:
         st.error(f"Karten-Vorschau nicht möglich: {e}")
     card_end()
