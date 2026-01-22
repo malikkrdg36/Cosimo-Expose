@@ -153,7 +153,7 @@
         }
         mapboxgl.accessToken = token;
         const container = document.getElementById("cosimo-3d-map");
-        const height = args.height || 360;
+        const height = args.height || 650;
         container.style.height = `${height}px`;
 
         if (map) {
@@ -193,7 +193,7 @@
 
       function onRender(event) {
         const args = event.detail.args || {};
-        Streamlit.setFrameHeight(args.height || 360);
+        Streamlit.setFrameHeight(args.height || 650);
         const serialized = JSON.stringify(args);
         if (serialized !== lastArgs) {
           lastArgs = serialized;
