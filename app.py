@@ -1556,31 +1556,37 @@ if st.session_state.step == 1:
             st.markdown("<div class='small-muted'><b>Mikrolage</b></div>", unsafe_allow_html=True)
             mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
             st.image(mi, use_container_width=True)
-            if st.session_state.enable_3d_map and MAPBOX_KEY:
-                cam = st.session_state.get("micro3d_cam")
-                if cam:
-                    init_lng, init_lat = cam.get("center", [lng, lat])
-                    init_zoom = cam.get("zoom", st.session_state.micro_zoom)
-                    init_bearing = cam.get("bearing", 25)
-                    init_pitch = cam.get("pitch", 60)
+            if st.session_state.enable_3d_map:
+                if not MAPBOX_KEY:
+                    st.error("Mapbox API Key fehlt. Bitte in Secrets/ENV setzen.")
                 else:
-                    init_lng, init_lat = lng, lat
-                    init_zoom = st.session_state.micro_zoom
-                    init_bearing = 25
-                    init_pitch = 60
-                cam = cosimo_3d_cam(
-                    token=MAPBOX_KEY,
-                    lat=init_lat,
-                    lng=init_lng,
-                    zoom=float(init_zoom),
-                    bearing=float(init_bearing),
-                    pitch=float(init_pitch),
-                    height=360,
-                    site_lat=lat,
-                    site_lng=lng,
-                    style_id=MAPBOX_STYLE_ID,
-                )
-                st.session_state.micro3d_cam = cam
+                    cam = st.session_state.get("micro3d_cam")
+                    if cam:
+                        init_lng, init_lat = cam.get("center", [lng, lat])
+                        init_zoom = cam.get("zoom", st.session_state.micro_zoom)
+                        init_bearing = cam.get("bearing", 25)
+                        init_pitch = cam.get("pitch", 60)
+                    else:
+                        init_lng, init_lat = lng, lat
+                        init_zoom = st.session_state.micro_zoom
+                        init_bearing = 25
+                        init_pitch = 60
+                    cam = cosimo_3d_cam(
+                        token=MAPBOX_KEY,
+                        lat=init_lat,
+                        lng=init_lng,
+                        zoom=float(init_zoom),
+                        bearing=float(init_bearing),
+                        pitch=float(init_pitch),
+                        height=360,
+                        site_lat=lat,
+                        site_lng=lng,
+                        style_id=MAPBOX_STYLE_ID,
+                    )
+                    if isinstance(cam, dict) and cam.get("error"):
+                        st.error(cam.get("error"))
+                    else:
+                        st.session_state.micro3d_cam = cam
 
     except Exception as e:
         st.error(f"Karten-Vorschau nicht möglich: {e}")
