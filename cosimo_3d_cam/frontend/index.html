@@ -47,6 +47,7 @@
       let lastArgs = "";
       let moveTimer = null;
       let errorShown = false;
+      let pendingInit = null;
 
       function showError(message) {
         if (errorShown) {
@@ -66,11 +67,27 @@
           return;
         }
         const center = map.getCenter();
+        const bounds = map.getBounds();
+        let boundsArr = null;
+        if (bounds && typeof bounds.toArray === "function") {
+          boundsArr = bounds.toArray();
+        } else if (bounds) {
+          boundsArr = [
+            [bounds.getWest(), bounds.getSouth()],
+            [bounds.getEast(), bounds.getNorth()],
+          ];
+        }
+        const padding =
+          map.getPadding && typeof map.getPadding === "function"
+            ? map.getPadding()
+            : null;
         const payload = {
           center: [center.lng, center.lat],
           zoom: map.getZoom(),
           bearing: map.getBearing(),
           pitch: map.getPitch(),
+          bounds: boundsArr,
+          padding,
         };
         Streamlit.setComponentValue(payload);
       }
@@ -148,13 +165,14 @@
           return;
         }
         if (!window.mapboxgl) {
-          showError("Mapbox GL konnte nicht geladen werden (Netzwerk/CSP).");
-          return;
+          scheduleInit(args);
         }
         mapboxgl.accessToken = token;
         const container = document.getElementById("cosimo-3d-map");
         const height = args.height || 650;
         container.style.height = `${height}px`;
+        document.documentElement.style.height = `${height}px`;
+        document.body.style.height = `${height}px`;
 
         if (map) {
           map.remove();
@@ -199,6 +217,19 @@
           lastArgs = serialized;
           initMap(args);
         }
+      }
+
+      function scheduleInit(args) {
+        if (pendingInit) {
+          clearTimeout(pendingInit);
+        }
+        pendingInit = setTimeout(() => {
+          if (window.mapboxgl) {
+            initMap(args);
+          } else {
+            showError("Mapbox GL konnte nicht geladen werden (Netzwerk/CSP).");
+          }
+        }, 300);
       }
 
       Streamlit.events.addEventListener(Streamlit.RENDER_EVENT, onRender);
