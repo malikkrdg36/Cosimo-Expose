@@ -603,61 +603,14 @@ def parse_address_components(components: List[Dict]) -> Dict[str, str]:
 # GOOGLE MAPS HELPERS (Deutsch)
 # ============================================================
 def render_3d_snapshot(lat: float, lng: float, zoom: int, target_w: int, target_h: int) -> Optional[BytesIO]:
-    # Mapbox: MAPBOX_ACCESS_TOKEN muss gesetzt sein (Secrets/ENV).
-    if not MAPBOX_KEY:
+    b64 = st.session_state.get("map3d_png_b64") or ""
+    if not b64:
         return None
-    max_dim = 1280
-    ratio = target_w / target_h if target_h else 1.0
-    if ratio >= 1:
-        width = max_dim
-        height = int(round(max_dim / ratio))
-    else:
-        height = max_dim
-        width = int(round(max_dim * ratio))
-    width = max(320, min(max_dim, width))
-    height = max(320, min(max_dim, height))
-    scale_suffix = "@2x"
-    cam = st.session_state.get("mapbox_3d_view") or {}
-    center_lng, center_lat = lng, lat
-    bearing = 25.0
-    pitch = 60.0
-    if isinstance(cam, dict) and cam:
-        try:
-            center = cam.get("center", [lng, lat])
-            if isinstance(center, (list, tuple)) and len(center) >= 2:
-                center_lng = float(center[0])
-                center_lat = float(center[1])
-        except (TypeError, ValueError):
-            center_lng, center_lat = lng, lat
-        try:
-            zoom = float(cam.get("zoom", zoom))
-        except (TypeError, ValueError):
-            zoom = float(zoom)
-        try:
-            bearing = float(cam.get("bearing", bearing))
-        except (TypeError, ValueError):
-            bearing = 25.0
-        try:
-            pitch = float(cam.get("pitch", pitch))
-        except (TypeError, ValueError):
-            pitch = 60.0
-    url = (
-        f"https://api.mapbox.com/styles/v1/{MAPBOX_STYLE_ID}/static/"
-        f"{center_lng},{center_lat},{float(zoom)},{bearing},{pitch}/{width}x{height}{scale_suffix}"
-    )
     try:
-        r = requests.get(url, params={"access_token": MAPBOX_KEY}, timeout=25)
-        if r.status_code != 200 or not r.content:
-            return None
-        img = PILImage.open(BytesIO(r.content)).convert("RGBA")
-        draw = ImageDraw.Draw(img)
-        cx, cy = img.width // 2, img.height // 2
-        ring_r = max(18, int(min(img.width, img.height) * 0.04))
-        draw.ellipse((cx - ring_r - 6, cy - ring_r - 6, cx + ring_r + 6, cy + ring_r + 6), fill=(255, 255, 255, 210))
-        draw.ellipse((cx - ring_r, cy - ring_r, cx + ring_r, cy + ring_r), outline=(224, 5, 24, 255), width=5)
-        draw.ellipse((cx - 6, cy - 6, cx + 6, cy + 6), fill=(224, 5, 24, 255))
-        buf = BytesIO()
-        img.save(buf, format="PNG")
+        if "," in b64:
+            b64 = b64.split(",", 1)[1]
+        raw = base64.b64decode(b64)
+        buf = BytesIO(raw)
         buf.seek(0)
         return buf
     except Exception:
@@ -1459,7 +1412,9 @@ ss_init("city", "")
 ss_init("district", "")
 ss_init("projektart", "Neubau - Mixed Use")
 ss_init("enable_3d_map", False)
-ss_init("mapbox_3d_view", None)
+ss_init("map3d_view", None)
+ss_init("map3d_png_b64", "")
+ss_init("map3d_capture_token", "")
 
 ss_init("macro_zoom", 9)
 ss_init("micro_zoom", 17)
@@ -1583,36 +1538,46 @@ if st.session_state.step == 1:
         card_start("3D-Maps Vorschau", "Interaktive Ansicht, die für den Export gespeichert wird.")
         try:
             lat, lng, _ = resolve_location_for_maps()
-            if not MAPBOX_KEY:
-                st.error("Mapbox API Key fehlt. Bitte in Secrets/ENV setzen.")
+            if not GMAPS_KEY:
+                st.error("Google Maps API Key fehlt. Bitte in Secrets/ENV setzen.")
             else:
-                cam = st.session_state.get("mapbox_3d_view")
+                cam = st.session_state.get("map3d_view")
                 if cam:
                     init_lng, init_lat = cam.get("center", [lng, lat])
-                    init_zoom = cam.get("zoom", st.session_state.micro_zoom)
-                    init_bearing = cam.get("bearing", 25)
-                    init_pitch = cam.get("pitch", 60)
+                    init_zoom = cam.get("zoom") or st.session_state.micro_zoom
+                    init_heading = cam.get("heading") or 25
+                    init_tilt = cam.get("tilt") or 60
+                    init_range = cam.get("range")
                 else:
                     init_lng, init_lat = lng, lat
                     init_zoom = st.session_state.micro_zoom
-                    init_bearing = 25
-                    init_pitch = 60
+                    init_heading = 25
+                    init_tilt = 60
+                    init_range = None
+                if st.button("View übernehmen", use_container_width=True):
+                    st.session_state.map3d_capture_token = uuid.uuid4().hex
                 cam = cosimo_3d_cam(
-                    token=MAPBOX_KEY,
+                    api_key=GMAPS_KEY,
                     lat=init_lat,
                     lng=init_lng,
                     zoom=float(init_zoom),
-                    bearing=float(init_bearing),
-                    pitch=float(init_pitch),
+                    heading=float(init_heading),
+                    tilt=float(init_tilt),
+                    range_m=init_range,
                     height=680,
                     site_lat=lat,
                     site_lng=lng,
-                    style_id=MAPBOX_STYLE_ID,
+                    capture_token=st.session_state.map3d_capture_token,
                 )
                 if isinstance(cam, dict) and cam.get("error"):
                     st.error(cam.get("error"))
-                elif isinstance(cam, dict) and cam.get("center"):
-                    st.session_state.mapbox_3d_view = cam
+                elif isinstance(cam, dict):
+                    view = cam.get("view")
+                    if isinstance(view, dict) and view.get("center"):
+                        st.session_state.map3d_view = view
+                    snapshot = cam.get("snapshot_b64")
+                    if isinstance(snapshot, str) and snapshot:
+                        st.session_state.map3d_png_b64 = snapshot
         except Exception as e:
             st.error(f"3D-Maps Vorschau nicht möglich: {e}")
         card_end()
