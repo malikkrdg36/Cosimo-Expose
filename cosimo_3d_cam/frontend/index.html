@@ -1,289 +1,268 @@
-<!DOCTYPE html>
-<html lang="de">
-  <head>
-    <meta charset="UTF-8" />
-    <style>
-      html,
-      body {
-        margin: 0;
-        padding: 0;
-        width: 100%;
-        height: 100%;
-        overflow: hidden;
-        position: relative;
-        font-family: Arial, sans-serif;
+<script>
+  console.log("cosimo_3d_cam frontend loaded");
+  let mapEl = null;
+  let lastArgs = "";
+  let moveTimer = null;
+  let errorShown = false;
+  let captureToken = null;
+  let viewPoll = null;
+
+  function showError(message) {
+    if (errorShown) return;
+    errorShown = true;
+
+    const errorEl = document.getElementById("cosimo-3d-error");
+    if (errorEl) {
+      errorEl.textContent = message;
+      errorEl.style.display = "flex";
+    }
+    Streamlit.setComponentValue({ error: message });
+  }
+
+  function clearError() {
+    errorShown = false;
+    const errorEl = document.getElementById("cosimo-3d-error");
+    if (errorEl) {
+      errorEl.style.display = "none";
+      errorEl.textContent = "";
+    }
+  }
+
+  function rangeFromZoom(zoom) {
+    const z = Number.isFinite(zoom) ? zoom : 16;
+    const clamped = Math.max(12, Math.min(20, z));
+    return Math.round(1200 * Math.pow(2, 16 - clamped));
+  }
+
+  function currentView() {
+    if (!mapEl) return null;
+
+    const center = mapEl.center || {};
+    return {
+      center: [center.lng ?? null, center.lat ?? null],
+      zoom: mapEl.zoom ?? null,
+      heading: mapEl.heading ?? null,
+      tilt: mapEl.tilt ?? null,
+      range: mapEl.range ?? null,
+    };
+  }
+
+  function sendView() {
+    const view = currentView();
+    if (!view || !view.center || view.center.includes(null)) return;
+    Streamlit.setComponentValue({ view });
+  }
+
+  function scheduleSend() {
+    if (moveTimer) clearTimeout(moveTimer);
+    moveTimer = setTimeout(() => {
+      sendView();
+    }, 350);
+  }
+
+  function clearPoll() {
+    if (viewPoll) {
+      clearInterval(viewPoll);
+      viewPoll = null;
+    }
+  }
+
+  function startPoll() {
+    clearPoll();
+    viewPoll = setInterval(() => {
+      sendView();
+    }, 2000);
+  }
+
+  function attachListeners() {
+    if (!mapEl) return;
+
+    [
+      "gmp-centerchange",
+      "gmp-headingchange",
+      "gmp-tiltchange",
+      "gmp-rangechange",
+      "gmp-zoomchange",
+      "gmp-viewportchange",
+    ].forEach((eventName) => {
+      mapEl.addEventListener(eventName, scheduleSend);
+    });
+
+    mapEl.addEventListener("pointerup", scheduleSend);
+    startPoll();
+  }
+
+  async function loadGoogleMaps(apiKey) {
+    // Already loaded?
+    if (window.google && window.google.maps && google.maps.importLibrary) {
+      return true;
+    }
+
+    return new Promise((resolve) => {
+      const script = document.createElement("script");
+      script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(
+        apiKey
+      )}&v=beta&libraries=maps3d`;
+      script.async = true;
+      script.onerror = () => resolve(false);
+      script.onload = () => resolve(true);
+      document.head.appendChild(script);
+    });
+  }
+
+  async function initMap(args) {
+    clearError();
+
+    const apiKey = args.api_key || "";
+    console.log("initMap api_key present:", Boolean(apiKey));
+    console.log("initMap lat/lng/zoom:", args.lat, args.lng, args.zoom);
+
+    if (!apiKey) {
+      showError("Google Maps API Key fehlt. Bitte in Secrets/ENV setzen.");
+      return;
+    }
+
+    if (!Number.isFinite(args.lat) || !Number.isFinite(args.lng)) {
+      console.error("initMap invalid lat/lng:", args.lat, args.lng);
+      return;
+    }
+
+    const loaded = await loadGoogleMaps(apiKey);
+    console.log("Google Maps JS loaded:", loaded);
+    console.log(
+      "google.maps.importLibrary exists:",
+      Boolean(window.google && google.maps && google.maps.importLibrary)
+    );
+    if (!loaded || !window.google || !google.maps || !google.maps.importLibrary) {
+      showError("Google Maps JS konnte nicht geladen werden (Netzwerk/CSP).");
+      return;
+    }
+
+    try {
+      await google.maps.importLibrary("maps3d");
+    } catch (e) {
+      showError("Google Maps 3D konnte nicht initialisiert werden.");
+      return;
+    }
+
+    mapEl = document.getElementById("cosimo-3d-map");
+    if (!mapEl) {
+      console.error("initMap mapEl not found:", mapEl);
+      showError("3D-Map Element nicht gefunden.");
+      return;
+    }
+
+    mapEl.style.minHeight = "520px";
+
+    const height = args.height || 650;
+    mapEl.style.height = `${height}px`;
+    document.documentElement.style.height = `${height}px`;
+    document.body.style.height = `${height}px`;
+
+    // Set view
+    const center = { lat: args.lat, lng: args.lng };
+    mapEl.center = center;
+
+    if (Number.isFinite(args.zoom)) mapEl.zoom = args.zoom;
+
+    mapEl.heading = Number.isFinite(args.heading) ? args.heading : 25;
+    mapEl.tilt = Number.isFinite(args.tilt) ? args.tilt : 60;
+
+    mapEl.range = Number.isFinite(args.range_m)
+      ? args.range_m
+      : rangeFromZoom(args.zoom);
+
+    if (mapEl.tagName && mapEl.tagName.toLowerCase() === "gmp-map-3d") {
+      mapEl.mode = "hybrid";
+      console.log("gmp-map-3d mode set:", mapEl);
+    }
+
+    // Reset markers/children (keep the map element itself)
+    while (mapEl.firstChild) {
+      mapEl.removeChild(mapEl.firstChild);
+    }
+
+    // Add marker
+    const marker = document.createElement("gmp-advanced-marker");
+    marker.position = {
+      lat: Number.isFinite(args.site_lat) ? args.site_lat : args.lat,
+      lng: Number.isFinite(args.site_lng) ? args.site_lng : args.lng,
+    };
+    marker.title = "Standort";
+    mapEl.appendChild(marker);
+
+    attachListeners();
+    sendView();
+  }
+
+  async function captureSnapshot() {
+    if (!mapEl) {
+      showError("3D-Map ist nicht bereit für den Snapshot.");
+      return;
+    }
+
+    try {
+      let dataUrl = null;
+
+      // Try direct canvas capture from shadow DOM (best if available)
+      const shadowCanvas = mapEl.shadowRoot
+        ? mapEl.shadowRoot.querySelector("canvas")
+        : null;
+
+      if (shadowCanvas && shadowCanvas.toDataURL) {
+        dataUrl = shadowCanvas.toDataURL("image/png");
       }
 
-      #cosimo-3d-map {
-        width: 100%;
-        height: 100%;
-        display: block;
-      }
-    </style>
-  </head>
-
-  <body>
-    <gmp-map-3d id="cosimo-3d-map"></gmp-map-3d>
-
-    <div
-      id="cosimo-3d-error"
-      style="
-        position: absolute;
-        inset: 0;
-        display: none;
-        align-items: center;
-        justify-content: center;
-        padding: 16px;
-        font-size: 14px;
-        color: #b71c1c;
-        background: rgba(255, 255, 255, 0.95);
-        text-align: center;
-        z-index: 20;
-      "
-    ></div>
-
-    <script src="./streamlit-component-lib.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
-
-    <script>
-      let mapEl = null;
-      let lastArgs = "";
-      let moveTimer = null;
-      let errorShown = false;
-      let captureToken = null;
-      let viewPoll = null;
-
-      function showError(message) {
-        if (errorShown) return;
-        errorShown = true;
-
-        const errorEl = document.getElementById("cosimo-3d-error");
-        if (errorEl) {
-          errorEl.textContent = message;
-          errorEl.style.display = "flex";
-        }
-        Streamlit.setComponentValue({ error: message });
-      }
-
-      function clearError() {
-        errorShown = false;
-        const errorEl = document.getElementById("cosimo-3d-error");
-        if (errorEl) {
-          errorEl.style.display = "none";
-          errorEl.textContent = "";
-        }
-      }
-
-      function rangeFromZoom(zoom) {
-        const z = Number.isFinite(zoom) ? zoom : 16;
-        const clamped = Math.max(12, Math.min(20, z));
-        return Math.round(1200 * Math.pow(2, 16 - clamped));
-      }
-
-      function currentView() {
-        if (!mapEl) return null;
-
-        const center = mapEl.center || {};
-        return {
-          center: [center.lng ?? null, center.lat ?? null],
-          zoom: mapEl.zoom ?? null,
-          heading: mapEl.heading ?? null,
-          tilt: mapEl.tilt ?? null,
-          range: mapEl.range ?? null,
-        };
-      }
-
-      function sendView() {
-        const view = currentView();
-        if (!view || !view.center || view.center.includes(null)) return;
-        Streamlit.setComponentValue({ view });
-      }
-
-      function scheduleSend() {
-        if (moveTimer) clearTimeout(moveTimer);
-        moveTimer = setTimeout(() => {
-          sendView();
-        }, 350);
-      }
-
-      function clearPoll() {
-        if (viewPoll) {
-          clearInterval(viewPoll);
-          viewPoll = null;
-        }
-      }
-
-      function startPoll() {
-        clearPoll();
-        viewPoll = setInterval(() => {
-          sendView();
-        }, 2000);
-      }
-
-      function attachListeners() {
-        if (!mapEl) return;
-
-        [
-          "gmp-centerchange",
-          "gmp-headingchange",
-          "gmp-tiltchange",
-          "gmp-rangechange",
-          "gmp-zoomchange",
-          "gmp-viewportchange",
-        ].forEach((eventName) => {
-          mapEl.addEventListener(eventName, scheduleSend);
+      // Fallback: html2canvas (may fail depending on WebGL/CORS)
+      if (!dataUrl && window.html2canvas) {
+        const canvas = await window.html2canvas(mapEl, {
+          useCORS: true,
+          allowTaint: true,
+          backgroundColor: null,
         });
-
-        mapEl.addEventListener("pointerup", scheduleSend);
-        startPoll();
+        dataUrl = canvas.toDataURL("image/png");
       }
 
-      async function loadGoogleMaps(apiKey) {
-        // Already loaded?
-        if (window.google && window.google.maps && google.maps.importLibrary) {
-          return true;
-        }
-
-        return new Promise((resolve) => {
-          const script = document.createElement("script");
-          script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(
-            apiKey
-          )}&v=beta&libraries=maps3d`;
-          script.async = true;
-          script.onerror = () => resolve(false);
-          script.onload = () => resolve(true);
-          document.head.appendChild(script);
-        });
+      if (!dataUrl) {
+        throw new Error("Snapshot konnte nicht erzeugt werden.");
       }
 
-      async function initMap(args) {
-        clearError();
+      Streamlit.setComponentValue({
+        snapshot_b64: dataUrl,
+        view: currentView(),
+      });
+    } catch (error) {
+      showError(
+        `Snapshot fehlgeschlagen: ${
+          error && error.message ? error.message : "Unbekannter Fehler"
+        }`
+      );
+    }
+  }
 
-        const apiKey = args.api_key || "";
-        if (!apiKey) {
-          showError("Google Maps API Key fehlt. Bitte in Secrets/ENV setzen.");
-          return;
-        }
+  function onRender(event) {
+    const args = event.detail.args || {};
+    console.log("onRender args:", args);
+    console.log("Streamlit present:", Boolean(window.Streamlit));
+    console.log(
+      "cosimo-3d-map exists:",
+      Boolean(document.getElementById("cosimo-3d-map"))
+    );
+    Streamlit.setFrameHeight(args.height || 650);
 
-        const loaded = await loadGoogleMaps(apiKey);
-        if (!loaded || !window.google || !google.maps || !google.maps.importLibrary) {
-          showError("Google Maps JS konnte nicht geladen werden (Netzwerk/CSP).");
-          return;
-        }
+    const serialized = JSON.stringify(args);
+    if (serialized !== lastArgs) {
+      lastArgs = serialized;
+      initMap(args);
+    }
 
-        try {
-          await google.maps.importLibrary("maps3d");
-        } catch (e) {
-          showError("Google Maps 3D konnte nicht initialisiert werden.");
-          return;
-        }
+    // Trigger snapshot capture when capture_token changes
+    if (args.capture_token && args.capture_token !== captureToken) {
+      captureToken = args.capture_token;
+      captureSnapshot();
+    }
+  }
 
-        mapEl = document.getElementById("cosimo-3d-map");
-        if (!mapEl) {
-          showError("3D-Map Element nicht gefunden.");
-          return;
-        }
-
-        const height = args.height || 650;
-        mapEl.style.height = `${height}px`;
-        document.documentElement.style.height = `${height}px`;
-        document.body.style.height = `${height}px`;
-
-        // Set view
-        const center = { lat: args.lat, lng: args.lng };
-        mapEl.center = center;
-
-        if (Number.isFinite(args.zoom)) mapEl.zoom = args.zoom;
-
-        mapEl.heading = Number.isFinite(args.heading) ? args.heading : 25;
-        mapEl.tilt = Number.isFinite(args.tilt) ? args.tilt : 60;
-
-        mapEl.range = Number.isFinite(args.range_m)
-          ? args.range_m
-          : rangeFromZoom(args.zoom);
-
-        // Reset markers/children (keep the map element itself)
-        while (mapEl.firstChild) {
-          mapEl.removeChild(mapEl.firstChild);
-        }
-
-        // Add marker
-        const marker = document.createElement("gmp-advanced-marker");
-        marker.position = {
-          lat: Number.isFinite(args.site_lat) ? args.site_lat : args.lat,
-          lng: Number.isFinite(args.site_lng) ? args.site_lng : args.lng,
-        };
-        marker.title = "Standort";
-        mapEl.appendChild(marker);
-
-        attachListeners();
-        sendView();
-      }
-
-      async function captureSnapshot() {
-        if (!mapEl) {
-          showError("3D-Map ist nicht bereit für den Snapshot.");
-          return;
-        }
-
-        try {
-          let dataUrl = null;
-
-          // Try direct canvas capture from shadow DOM (best if available)
-          const shadowCanvas = mapEl.shadowRoot
-            ? mapEl.shadowRoot.querySelector("canvas")
-            : null;
-
-          if (shadowCanvas && shadowCanvas.toDataURL) {
-            dataUrl = shadowCanvas.toDataURL("image/png");
-          }
-
-          // Fallback: html2canvas (may fail depending on WebGL/CORS)
-          if (!dataUrl && window.html2canvas) {
-            const canvas = await window.html2canvas(mapEl, {
-              useCORS: true,
-              allowTaint: true,
-              backgroundColor: null,
-            });
-            dataUrl = canvas.toDataURL("image/png");
-          }
-
-          if (!dataUrl) {
-            throw new Error("Snapshot konnte nicht erzeugt werden.");
-          }
-
-          Streamlit.setComponentValue({
-            snapshot_b64: dataUrl,
-            view: currentView(),
-          });
-        } catch (error) {
-          showError(
-            `Snapshot fehlgeschlagen: ${
-              error && error.message ? error.message : "Unbekannter Fehler"
-            }`
-          );
-        }
-      }
-
-      function onRender(event) {
-        const args = event.detail.args || {};
-        Streamlit.setFrameHeight(args.height || 650);
-
-        const serialized = JSON.stringify(args);
-        if (serialized !== lastArgs) {
-          lastArgs = serialized;
-          initMap(args);
-        }
-
-        // Trigger snapshot capture when capture_token changes
-        if (args.capture_token && args.capture_token !== captureToken) {
-          captureToken = args.capture_token;
-          captureSnapshot();
-        }
-      }
-
-      Streamlit.events.addEventListener(Streamlit.RENDER_EVENT, onRender);
-      Streamlit.setComponentReady();
-    </script>
-  </body>
-</html>
+  Streamlit.events.addEventListener(Streamlit.RENDER_EVENT, onRender);
+  Streamlit.setComponentReady();
+</script>
