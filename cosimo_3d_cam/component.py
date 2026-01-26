@@ -38,16 +38,11 @@ _component = (
 )
 
 def cosimo_3d_cam(
-    api_key: str,
+    token: str,
     lat: float,
     lng: float,
-    zoom: float,
-    heading: float,
-    tilt: float,
-    range_m: Optional[float] = None,
     height: int = 360,
-    site_lat: Optional[float] = None,
-    site_lng: Optional[float] = None,
+    initial_cam: Optional[dict] = None,
     capture_token: Optional[str] = None,
     key: Optional[str] = None,
 ):
@@ -58,16 +53,11 @@ def cosimo_3d_cam(
         return None
 
     return _component(
-        api_key=api_key,
+        token=token,
         lat=lat,
         lng=lng,
-        zoom=zoom,
-        heading=heading,
-        tilt=tilt,
-        range_m=range_m,
         height=height,
-        site_lat=site_lat,
-        site_lng=site_lng,
+        initial_cam=initial_cam,
         capture_token=capture_token,
         key=key,
     )
