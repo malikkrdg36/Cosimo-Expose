@@ -618,18 +618,29 @@ def render_3d_snapshot(lat: float, lng: float, zoom: int, target_w: int, target_
     height = max(320, min(max_dim, height))
     scale_suffix = "@2x"
     cam = st.session_state.get("mapbox_3d_view") or {}
-    if cam:
+    center_lng, center_lat = lng, lat
+    bearing = 25.0
+    pitch = 60.0
+    if isinstance(cam, dict) and cam:
         try:
-            center_lng, center_lat = cam.get("center", [lng, lat])
+            center = cam.get("center", [lng, lat])
+            if isinstance(center, (list, tuple)) and len(center) >= 2:
+                center_lng = float(center[0])
+                center_lat = float(center[1])
         except (TypeError, ValueError):
             center_lng, center_lat = lng, lat
-        zoom = cam.get("zoom", zoom)
-        bearing = cam.get("bearing", 25)
-        pitch = cam.get("pitch", 60)
-    else:
-        center_lng, center_lat = lng, lat
-        bearing = 25
-        pitch = 60
+        try:
+            zoom = float(cam.get("zoom", zoom))
+        except (TypeError, ValueError):
+            zoom = float(zoom)
+        try:
+            bearing = float(cam.get("bearing", bearing))
+        except (TypeError, ValueError):
+            bearing = 25.0
+        try:
+            pitch = float(cam.get("pitch", pitch))
+        except (TypeError, ValueError):
+            pitch = 60.0
     url = (
         f"https://api.mapbox.com/styles/v1/{MAPBOX_STYLE_ID}/static/"
         f"{center_lng},{center_lat},{float(zoom)},{bearing},{pitch}/{width}x{height}{scale_suffix}"
