@@ -337,14 +337,17 @@ def get_secret(name: str) -> str:
     return v
 
 def get_mapbox_token() -> str:
-    token = ""
-    try:
-        token = str(st.secrets.get("MAPBOX_API_KEY", "")).strip()
-    except Exception:
+    for key in ("MAPBOX_ACCESS_TOKEN", "MAPBOX_API_KEY", "MAPBOX_TOKEN"):
         token = ""
-    if not token:
-        token = (os.getenv("MAPBOX_API_KEY") or "").strip()
-    return token
+        try:
+            token = str(st.secrets.get(key, "")).strip()
+        except Exception:
+            token = ""
+        if not token:
+            token = (os.getenv(key) or "").strip()
+        if token:
+            return token
+    return ""
 
 OPENAI_KEY = get_secret("OPENAI_API_KEY")
 if not OPENAI_KEY:
@@ -603,7 +606,7 @@ def parse_address_components(components: List[Dict]) -> Dict[str, str]:
 # GOOGLE MAPS HELPERS (Deutsch)
 # ============================================================
 def render_3d_snapshot(lat: float, lng: float, zoom: int, target_w: int, target_h: int) -> Optional[BytesIO]:
-    b64 = st.session_state.get("map3d_png_b64") or ""
+    b64 = st.session_state.get("micro_3d_snapshot_b64") or ""
     if not b64:
         return None
     try:
@@ -1411,10 +1414,10 @@ ss_init("street_full", "")
 ss_init("city", "")
 ss_init("district", "")
 ss_init("projektart", "Neubau - Mixed Use")
-ss_init("enable_3d_map", False)
-ss_init("map3d_view", None)
-ss_init("map3d_png_b64", "")
-ss_init("map3d_capture_token", "")
+ss_init("micro_3d_enabled", False)
+ss_init("micro_3d_cam", None)
+ss_init("micro_3d_snapshot_b64", "")
+ss_init("micro_3d_capture_token", "")
 
 ss_init("macro_zoom", 9)
 ss_init("micro_zoom", 17)
@@ -1510,7 +1513,7 @@ if st.session_state.step == 1:
         st.session_state.macro_show_markers = st.checkbox("Makrolage: Distanzen anzeigen (1-6)", value=bool(st.session_state.macro_show_markers))
     with c2:
         st.session_state.micro_show_markers = st.checkbox("Mikrolage: Distanzen anzeigen (1-6)", value=bool(st.session_state.micro_show_markers))
-        st.session_state.enable_3d_map = st.checkbox("3D-Map", value=bool(st.session_state.enable_3d_map))
+        st.session_state.micro_3d_enabled = st.checkbox("3D-Maps", value=bool(st.session_state.micro_3d_enabled))
     card_end()
 
     card_start("Karten-Vorschau", "Vorschau entspricht der PowerPoint (Hybrid-Karte).")
@@ -1526,62 +1529,43 @@ if st.session_state.step == 1:
             m = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.macro_zoom), pois=macro_pois, show_distances=bool(st.session_state.macro_show_markers))
             st.image(m, use_container_width=True)
         with pR:
-            st.markdown("<div class='small-muted'><b>Mikrolage</b></div>", unsafe_allow_html=True)
-            mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
-            st.image(mi, use_container_width=True)
+            if st.session_state.micro_3d_enabled:
+                if not MAPBOX_KEY:
+                    st.error("Mapbox Token fehlt. Bitte in Secrets/ENV setzen.")
+                else:
+                    if st.button("3D View übernehmen", use_container_width=True):
+                        st.session_state.micro_3d_capture_token = uuid.uuid4().hex
+                    initial_cam = st.session_state.get("micro_3d_cam") or {
+                        "center": [lng, lat],
+                        "zoom": float(st.session_state.micro_zoom),
+                        "bearing": 25,
+                        "pitch": 60,
+                    }
+                    cam = cosimo_3d_cam(
+                        token=MAPBOX_KEY,
+                        lat=lat,
+                        lng=lng,
+                        height=680,
+                        initial_cam=initial_cam,
+                        capture_token=st.session_state.micro_3d_capture_token,
+                    )
+                    if isinstance(cam, dict) and cam.get("error"):
+                        st.error(cam.get("error"))
+                    elif isinstance(cam, dict):
+                        view = cam.get("cam")
+                        if isinstance(view, dict) and view.get("center"):
+                            st.session_state.micro_3d_cam = view
+                        snapshot = cam.get("snapshot_b64")
+                        if isinstance(snapshot, str) and snapshot:
+                            st.session_state.micro_3d_snapshot_b64 = snapshot
+            else:
+                mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
+                st.image(mi, use_container_width=True)
             
     except Exception as e:
         st.error(f"Karten-Vorschau nicht möglich: {e}")
     card_end()
     
-    if st.session_state.enable_3d_map:
-        card_start("3D-Maps Vorschau", "Interaktive Ansicht, die für den Export gespeichert wird.")
-        try:
-            lat, lng, _ = resolve_location_for_maps()
-            if not GMAPS_KEY:
-                st.error("Google Maps API Key fehlt. Bitte in Secrets/ENV setzen.")
-            else:
-                cam = st.session_state.get("map3d_view")
-                if cam:
-                    init_lng, init_lat = cam.get("center", [lng, lat])
-                    init_zoom = cam.get("zoom") or st.session_state.micro_zoom
-                    init_heading = cam.get("heading") or 25
-                    init_tilt = cam.get("tilt") or 60
-                    init_range = cam.get("range")
-                else:
-                    init_lng, init_lat = lng, lat
-                    init_zoom = st.session_state.micro_zoom
-                    init_heading = 25
-                    init_tilt = 60
-                    init_range = None
-                if st.button("View übernehmen", use_container_width=True):
-                    st.session_state.map3d_capture_token = uuid.uuid4().hex
-                cam = cosimo_3d_cam(
-                    api_key=GMAPS_KEY,
-                    lat=init_lat,
-                    lng=init_lng,
-                    zoom=float(init_zoom),
-                    heading=float(init_heading),
-                    tilt=float(init_tilt),
-                    range_m=init_range,
-                    height=680,
-                    site_lat=lat,
-                    site_lng=lng,
-                    capture_token=st.session_state.map3d_capture_token,
-                )
-                if isinstance(cam, dict) and cam.get("error"):
-                    st.error(cam.get("error"))
-                elif isinstance(cam, dict):
-                    view = cam.get("view")
-                    if isinstance(view, dict) and view.get("center"):
-                        st.session_state.map3d_view = view
-                    snapshot = cam.get("snapshot_b64")
-                    if isinstance(snapshot, str) and snapshot:
-                        st.session_state.map3d_png_b64 = snapshot
-        except Exception as e:
-            st.error(f"3D-Maps Vorschau nicht möglich: {e}")
-        card_end()
-
 # ============================================================
 # Step 2 - Tabelle / Eckdaten (Kürzel) + BGF o.i./u.i. + GRZ/GFZ + Preview + freie Fußnote
 # (Nur pro Einheit & pro m² - kein Kaufpreis)
@@ -2309,7 +2293,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
     macro_pois = pick_pois_for_macro(lat, lng)
     micro_pois = pick_pois_for_micro(lat, lng)
 
-    def info_left_map_right(slide, title_txt, sub_txt, zoom, pois, prompt_txt, show_distances=True, split_map=False, wow_img: Optional[BytesIO] = None):
+    def info_left_map_right(slide, title_txt, sub_txt, zoom, pois, prompt_txt, show_distances=True, split_map=False, wow_img: Optional[BytesIO] = None, override_map_img: Optional[BytesIO] = None):
         header2(slide, title_txt, sub_txt)
 
         left_w = 5.85
@@ -2337,7 +2321,12 @@ def build_pptx() -> Tuple[BytesIO, str]:
         slot_y = 1.45
         slot_w = right_w - 0.20
         slot_h = 5.70
-        if split_map:
+        if override_map_img:
+            size_map, w_px, h_px = mapbox_size_for_slot(slot_w, slot_h)
+            override_fit = fit_image_cover(override_map_img, w_px * 2, h_px * 2) if override_map_img else None
+            safe_add_image(slide, override_fit, slot_x, slot_y, slot_w, slot_h,
+                           placeholder_text="Karte nicht verfügbar.", placeholder_color=GREY)
+        elif split_map:
             half_h = slot_h / 2.0
             size_top, w_px_top, h_px_top = mapbox_size_for_slot(slot_w, half_h)
             mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, show_distances=bool(show_distances), size=size_top, scale=2)
@@ -2384,6 +2373,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
         f"fuer {st.session_state.street_full}, {st.session_state.city} ({st.session_state.district}). "
         f"Fokus: Nahversorgung, ÖPNV, Umfeld, Nutzungsqualität. Keine erfundenen Zahlen."
     )
+    micro_snapshot = None
+    if bool(st.session_state.get("micro_3d_enabled")):
+        micro_snapshot = render_3d_snapshot(lat, lng, zoom=int(st.session_state.micro_zoom), target_w=0, target_h=0)
     info_left_map_right(
         s4,
         "Mikrolage / Analyse",
@@ -2392,7 +2384,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
         pois=micro_pois,
         prompt_txt=micro_prompt,
         show_distances=bool(st.session_state.micro_show_markers),
-        split_map=bool(st.session_state.enable_3d_map),
+        override_map_img=micro_snapshot,
     )
 
     # Flurkarte
