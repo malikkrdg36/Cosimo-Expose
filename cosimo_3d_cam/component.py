@@ -11,28 +11,30 @@ _component = components.declare_component(
 )
 
 def cosimo_3d_cam(
-    token: str,
+    api_key: str,
     lat: float,
     lng: float,
     zoom: float,
-    bearing: float,
-    pitch: float,
+    heading: float,
+    tilt: float,
+    range_m: Optional[float] = None,
     height: int = 360,
     site_lat: Optional[float] = None,
     site_lng: Optional[float] = None,
-    style_id: Optional[str] = None,
+    capture_token: Optional[str] = None,
     key: Optional[str] = None,
 ):
     return _component(
-        token=token,
+        api_key=api_key,
         lat=lat,
         lng=lng,
         zoom=zoom,
-        bearing=bearing,
-        pitch=pitch,
+        heading=heading,
+        tilt=tilt,
+        range_m=range_m,
         height=height,
         site_lat=site_lat,
         site_lng=site_lng,
-        style_id=style_id,
+        capture_token=capture_token,
         key=key,
     )
