@@ -164,7 +164,6 @@ from io import BytesIO
 from typing import List, Dict, Tuple, Optional
 from datetime import datetime
 from zoneinfo import ZoneInfo
-from cosimo_3d_cam import cosimo_3d_cam
     
 from PIL import Image as PILImage
 from PIL import ImageDraw, ImageFont
@@ -316,6 +315,19 @@ st.markdown(
       }}
 
       .stCaption {{ color: {UI_MUTED} !important; }}
+      body, .stApp {{
+        color: #111 !important;
+      }}
+      .stMarkdown p, .stMarkdown span, .stMarkdown div {{
+        color: #111 !important;
+      }}
+      .stTextInput label, .stNumberInput label, .stTextArea label, .stSelectbox label,
+      .stCheckbox label, .stRadio label, .stSlider label {{
+        color: #111 !important;
+      }}
+      section[data-testid="stSidebar"] * {{
+        color: #111 !important;
+      }}
     </style>
     """,
     unsafe_allow_html=True,
@@ -349,6 +361,14 @@ def get_mapbox_token() -> str:
             return token
     return ""
 
+def get_mapbox_3d_token() -> str:
+    token = ""
+    try:
+        token = st.secrets.get("MAPBOX_ACCESS_TOKEN") or st.secrets.get("MAPBOX_API_KEY") or ""
+    except Exception:
+        token = ""
+    return str(token).strip()
+
 OPENAI_KEY = get_secret("OPENAI_API_KEY")
 if not OPENAI_KEY:
     st.error("OPENAI_API_KEY ist nicht gesetzt. (Settings  Secrets oder ENV)")
@@ -360,8 +380,10 @@ if not GMAPS_KEY:
     st.stop()
 
 MAPBOX_KEY = get_mapbox_token()
+MAPBOX_3D_TOKEN = get_mapbox_3d_token()
 
 MAPBOX_STYLE_ID = "mapbox/satellite-streets-v12"
+MAPBOX_3D_STYLE = "mapbox/light-v11"
 
 client = OpenAI(api_key=OPENAI_KEY)
 
@@ -605,43 +627,50 @@ def parse_address_components(components: List[Dict]) -> Dict[str, str]:
 # ============================================================
 # GOOGLE MAPS HELPERS (Deutsch)
 # ============================================================
-def render_3d_snapshot(lat: float, lng: float, zoom: int, target_w: int, target_h: int) -> Optional[BytesIO]:
-    b64 = st.session_state.get("micro_3d_snapshot_b64") or ""
-    if not b64:
+def render_3d_snapshot(lat: float, lng: float, zoom: float, bearing: float, pitch: float, target_w: int, target_h: int) -> Optional[BytesIO]:
+    if not MAPBOX_3D_TOKEN:
         return None
-    try:
-        if "," in b64:
-            b64 = b64.split(",", 1)[1]
-        raw = base64.b64decode(b64)
-        buf = BytesIO(raw)
-        buf.seek(0)
-        return buf
-    except Exception:
+    width = int(target_w or 1280)
+    height = int(target_h or 720)
+    width = max(320, min(1280, width))
+    height = max(320, min(1280, height))
+    zoom = float(max(0.0, min(22.0, zoom)))
+    bearing = float(max(0.0, min(360.0, bearing)))
+    pitch = float(max(0.0, min(75.0, pitch)))
+    scale_suffix = "@2x"
+    url = (
+        f"https://api.mapbox.com/styles/v1/{MAPBOX_3D_STYLE}/static/"
+        f"{lng},{lat},{zoom:.2f},{bearing:.2f},{pitch:.2f}/{width}x{height}{scale_suffix}"
+    )
+    params = {"access_token": MAPBOX_3D_TOKEN}
+    r = requests.get(url, params=params, timeout=25)
+    if r.status_code != 200 or not r.content:
         return None
+    return BytesIO(r.content)
 
-def render_3d_preview_html(lat: float, lng: float, zoom: int, height_px: int = 360) -> str:
-    # Google Photorealistic 3D Tiles (falls genutzt): Geocoding API + Map Tiles API/Photorealistic 3D Tiles + Billing aktiv.
-    # Aktuell: Fallback via Mapbox GL 3D.
-    token = MAPBOX_KEY or ""
-    zoom = int(max(12, min(19, zoom)))
+def render_3d_preview_html(lat: float, lng: float, zoom: float, bearing: float, pitch: float) -> str:
+    token = MAPBOX_3D_TOKEN or ""
+    zoom = float(max(12.0, min(18.5, zoom)))
+    bearing = float(max(0.0, min(360.0, bearing)))
+    pitch = float(max(0.0, min(75.0, pitch)))
+    map_id = f"cosimo-3d-map-{uuid.uuid4().hex}"
     return f"""
     <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet" />
     <div style="position:relative;width:100%;padding-top:56.25%;border-radius:12px;overflow:hidden;border:1px solid rgba(0,0,0,0.08);">
-      <div id="cosimo-3d-map" style="position:absolute;inset:0;"></div>
+      <div id="{map_id}" style="position:absolute;inset:0;"></div>
     </div>
     <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
     <script>
       mapboxgl.accessToken = "{token}";
       const map = new mapboxgl.Map({{
-        container: "cosimo-3d-map",
-        style: "mapbox://styles/{MAPBOX_STYLE_ID}",
+        container: "{map_id}",
+        style: "mapbox://styles/{MAPBOX_3D_STYLE}",
         center: [{lng}, {lat}],
         zoom: {zoom},
-        bearing: 25,
-        pitch: 60,
+        bearing: {bearing},
+        pitch: {pitch},
         antialias: true
       }});
-      map.addControl(new mapboxgl.NavigationControl(), "top-right");
       map.on("style.load", () => {{
         map.addLayer({{
           id: "3d-buildings",
@@ -657,28 +686,6 @@ def render_3d_preview_html(lat: float, lng: float, zoom: int, height_px: int = 3
             "fill-extrusion-opacity": 0.85
           }}
         }});
-        map.addSource("site-point", {{
-          type: "geojson",
-          data: {{
-            type: "FeatureCollection",
-            features: [{{
-              type: "Feature",
-              geometry: {{ type: "Point", coordinates: [{lng}, {lat}] }}
-            }}]
-          }}
-        }});
-        map.addLayer({{
-          id: "site-ring",
-          type: "circle",
-          source: "site-point",
-          paint: {{
-            "circle-radius": 14,
-            "circle-color": "rgba(224,5,24,0.25)",
-            "circle-stroke-width": 3,
-            "circle-stroke-color": "#E00518"
-          }}
-        }});
-        new mapboxgl.Marker({{ color: "#E00518" }}).setLngLat([{lng}, {lat}]).addTo(map);
       }});
     </script>
     """
@@ -1415,9 +1422,9 @@ ss_init("city", "")
 ss_init("district", "")
 ss_init("projektart", "Neubau - Mixed Use")
 ss_init("micro_3d_enabled", False)
-ss_init("micro_3d_cam", None)
-ss_init("micro_3d_snapshot_b64", "")
-ss_init("micro_3d_capture_token", "")
+ss_init("micro_3d_zoom", 16.2)
+ss_init("micro_3d_pitch", 60.0)
+ss_init("micro_3d_bearing", 20.0)
 
 ss_init("macro_zoom", 9)
 ss_init("micro_zoom", 17)
@@ -1514,6 +1521,28 @@ if st.session_state.step == 1:
     with c2:
         st.session_state.micro_show_markers = st.checkbox("Mikrolage: Distanzen anzeigen (1-6)", value=bool(st.session_state.micro_show_markers))
         st.session_state.micro_3d_enabled = st.checkbox("3D-Maps", value=bool(st.session_state.micro_3d_enabled))
+        if st.session_state.micro_3d_enabled:
+            st.session_state.micro_3d_zoom = st.slider(
+                "3D-Maps: Zoom",
+                min_value=12.0,
+                max_value=18.5,
+                value=float(st.session_state.micro_3d_zoom),
+                step=0.1,
+            )
+            st.session_state.micro_3d_pitch = st.slider(
+                "3D-Maps: Pitch",
+                min_value=0.0,
+                max_value=75.0,
+                value=float(st.session_state.micro_3d_pitch),
+                step=1.0,
+            )
+            st.session_state.micro_3d_bearing = st.slider(
+                "3D-Maps: Bearing",
+                min_value=0.0,
+                max_value=360.0,
+                value=float(st.session_state.micro_3d_bearing),
+                step=1.0,
+            )
     card_end()
 
     card_start("Karten-Vorschau", "Vorschau entspricht der PowerPoint (Hybrid-Karte).")
@@ -1530,34 +1559,18 @@ if st.session_state.step == 1:
             st.image(m, use_container_width=True)
         with pR:
             if st.session_state.micro_3d_enabled:
-                if not MAPBOX_KEY:
-                    st.error("Mapbox Token fehlt. Bitte in Secrets/ENV setzen.")
+                token = get_mapbox_3d_token()
+                if not token:
+                    st.error("Mapbox Token fehlt. Bitte in Secrets setzen.")
                 else:
-                    if st.button("3D View übernehmen", use_container_width=True):
-                        st.session_state.micro_3d_capture_token = uuid.uuid4().hex
-                    initial_cam = st.session_state.get("micro_3d_cam") or {
-                        "center": [lng, lat],
-                        "zoom": float(st.session_state.micro_zoom),
-                        "bearing": 25,
-                        "pitch": 60,
-                    }
-                    cam = cosimo_3d_cam(
-                        token=MAPBOX_KEY,
-                        lat=lat,
-                        lng=lng,
-                        height=680,
-                        initial_cam=initial_cam,
-                        capture_token=st.session_state.micro_3d_capture_token,
+                    html = render_3d_preview_html(
+                        lat,
+                        lng,
+                        zoom=float(st.session_state.micro_3d_zoom),
+                        bearing=float(st.session_state.micro_3d_bearing),
+                        pitch=float(st.session_state.micro_3d_pitch),
                     )
-                    if isinstance(cam, dict) and cam.get("error"):
-                        st.error(cam.get("error"))
-                    elif isinstance(cam, dict):
-                        view = cam.get("cam")
-                        if isinstance(view, dict) and view.get("center"):
-                            st.session_state.micro_3d_cam = view
-                        snapshot = cam.get("snapshot_b64")
-                        if isinstance(snapshot, str) and snapshot:
-                            st.session_state.micro_3d_snapshot_b64 = snapshot
+                    st.components.v1.html(html, height=400, scrolling=False)
             else:
                 mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
                 st.image(mi, use_container_width=True)
@@ -2337,7 +2350,15 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
             size_bottom, w_px_bottom, h_px_bottom = mapbox_size_for_slot(slot_w, half_h)
             if not wow_img:
-                wow_img = render_3d_snapshot(lat, lng, zoom=zoom, target_w=w_px_bottom * 2, target_h=h_px_bottom * 2)
+                wow_img = render_3d_snapshot(
+                    lat,
+                    lng,
+                    zoom=float(st.session_state.micro_3d_zoom),
+                    bearing=float(st.session_state.micro_3d_bearing),
+                    pitch=float(st.session_state.micro_3d_pitch),
+                    target_w=w_px_bottom * 2,
+                    target_h=h_px_bottom * 2,
+                )
             if not wow_img:
                 wow_img = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=[], show_distances=False, size=size_bottom, scale=2)
             wow_fit = fit_image_cover(wow_img, w_px_bottom * 2, h_px_bottom * 2) if wow_img else None
@@ -2375,7 +2396,21 @@ def build_pptx() -> Tuple[BytesIO, str]:
     )
     micro_snapshot = None
     if bool(st.session_state.get("micro_3d_enabled")):
-        micro_snapshot = render_3d_snapshot(lat, lng, zoom=int(st.session_state.micro_zoom), target_w=0, target_h=0)
+        left_w = 5.85
+        gap_x = 0.22
+        right_w = CONTENT_W - left_w - gap_x
+        slot_w = right_w - 0.20
+        slot_h = 5.70
+        _, w_px, h_px = mapbox_size_for_slot(slot_w, slot_h)
+        micro_snapshot = render_3d_snapshot(
+            lat,
+            lng,
+            zoom=float(st.session_state.micro_3d_zoom),
+            bearing=float(st.session_state.micro_3d_bearing),
+            pitch=float(st.session_state.micro_3d_pitch),
+            target_w=w_px * 2,
+            target_h=h_px * 2,
+        )
     info_left_map_right(
         s4,
         "Mikrolage / Analyse",
