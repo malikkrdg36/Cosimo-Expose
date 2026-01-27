@@ -1595,17 +1595,20 @@ if st.session_state.step == 1:
                         bearing=float(st.session_state.micro_3d_bearing),
                         pitch=float(st.session_state.micro_3d_pitch),
                     )
-                    snapshot_payload = st.components.v1.html(html, height=440, scrolling=False)
-                    if snapshot_payload:
-                        if isinstance(snapshot_payload, dict):
-                            snapshot_payload = (
-                                snapshot_payload.get("dataUrl")
-                                or snapshot_payload.get("data_url")
-                                or snapshot_payload.get("value")
-                                or ""
-                            )
-                        if snapshot_payload:
-                            st.session_state.micro_3d_snapshot_png_b64 = snapshot_payload
+                    st.components.v1.html(html, height=440, scrolling=False)
+                    if st.button("3D-Snapshot für Export speichern"):
+                        snapshot = render_3d_snapshot(
+                            lat,
+                            lng,
+                            zoom=float(st.session_state.micro_3d_zoom),
+                            bearing=float(st.session_state.micro_3d_bearing),
+                            pitch=float(st.session_state.micro_3d_pitch),
+                            target_w=1280,
+                            target_h=720,
+                        )
+                        if snapshot:
+                            snapshot_b64 = base64.b64encode(snapshot.getvalue()).decode("utf-8")
+                            st.session_state.micro_3d_snapshot_png_b64 = f"data:image/png;base64,{snapshot_b64}"
             else:
                 mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
                 st.image(mi, use_container_width=True)
@@ -2393,6 +2396,8 @@ def build_pptx() -> Tuple[BytesIO, str]:
                         or snapshot_payload.get("value")
                         or ""
                     )
+                if not isinstance(snapshot_payload, str):
+                    snapshot_payload = ""
                 if snapshot_payload:
                     if "base64," in snapshot_payload:
                         snapshot_payload = snapshot_payload.split("base64,", 1)[1]
@@ -2467,6 +2472,8 @@ def build_pptx() -> Tuple[BytesIO, str]:
                 or snapshot_payload.get("value")
                 or ""
             )
+        if not isinstance(snapshot_payload, str):
+            snapshot_payload = ""
         if snapshot_payload:
             if "base64," in snapshot_payload:
                 snapshot_payload = snapshot_payload.split("base64,", 1)[1]
