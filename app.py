@@ -2401,12 +2401,15 @@ def build_pptx() -> Tuple[BytesIO, str]:
                     except Exception:
                         wow_img = None
             if not wow_img:
+                micro_3d_zoom = st.session_state.get("micro_3d_zoom", 16.2)
+                micro_3d_bearing = st.session_state.get("micro_3d_bearing", 20.0)
+                micro_3d_pitch = st.session_state.get("micro_3d_pitch", 60.0)
                 wow_img = render_3d_snapshot(
                     lat,
                     lng,
-                    zoom=float(st.session_state.micro_3d_zoom),
-                    bearing=float(st.session_state.micro_3d_bearing),
-                    pitch=float(st.session_state.micro_3d_pitch),
+                    zoom=float(micro_3d_zoom),
+                    bearing=float(micro_3d_bearing),
+                    pitch=float(micro_3d_pitch),
                     target_w=w_px_bottom * 2,
                     target_h=h_px_bottom * 2,
                 )
@@ -2446,7 +2449,10 @@ def build_pptx() -> Tuple[BytesIO, str]:
         f"Fokus: Nahversorgung, ÖPNV, Umfeld, Nutzungsqualität. Keine erfundenen Zahlen."
     )
     micro_snapshot = None
-    if bool(st.session_state.get("micro_3d_enabled")):
+    if "use_3d" not in st.session_state:
+        st.session_state["use_3d"] = bool(st.session_state.get("micro_3d_enabled", False))
+    use_3d = bool(st.session_state.get("use_3d", False))
+    if use_3d:
         left_w = 5.85
         gap_x = 0.22
         right_w = CONTENT_W - left_w - gap_x
@@ -2469,12 +2475,15 @@ def build_pptx() -> Tuple[BytesIO, str]:
             except Exception:
                 micro_snapshot = None
         if not micro_snapshot:
+            micro_3d_zoom = st.session_state.get("micro_3d_zoom", 16.2)
+            micro_3d_bearing = st.session_state.get("micro_3d_bearing", 20.0)
+            micro_3d_pitch = st.session_state.get("micro_3d_pitch", 60.0)
             micro_snapshot = render_3d_snapshot(
                 lat,
                 lng,
-                zoom=float(st.session_state.micro_3d_zoom),
-                bearing=float(st.session_state.micro_3d_bearing),
-                pitch=float(st.session_state.micro_3d_pitch),
+                zoom=float(micro_3d_zoom),
+                bearing=float(micro_3d_bearing),
+                pitch=float(micro_3d_pitch),
                 target_w=w_px * 2,
                 target_h=h_px * 2,
             )
