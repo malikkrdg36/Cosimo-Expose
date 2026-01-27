@@ -383,7 +383,7 @@ MAPBOX_KEY = get_mapbox_token()
 MAPBOX_3D_TOKEN = get_mapbox_3d_token()
 
 MAPBOX_STYLE_ID = "mapbox/satellite-streets-v12"
-MAPBOX_3D_STYLE = "mapbox/light-v11"
+MAPBOX_3D_STYLE = "mapbox/satellite-streets-v12"
 
 client = OpenAI(api_key=OPENAI_KEY)
 
@@ -654,12 +654,19 @@ def render_3d_preview_html(lat: float, lng: float, zoom: float, bearing: float, 
     bearing = float(max(0.0, min(360.0, bearing)))
     pitch = float(max(0.0, min(75.0, pitch)))
     map_id = f"cosimo-3d-map-{uuid.uuid4().hex}"
+    btn_id = f"cosimo-3d-snap-{uuid.uuid4().hex}"
     return f"""
     <link href="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.css" rel="stylesheet" />
     <div style="position:relative;width:100%;padding-top:56.25%;border-radius:12px;overflow:hidden;border:1px solid rgba(0,0,0,0.08);">
       <div id="{map_id}" style="position:absolute;inset:0;"></div>
     </div>
+    <div style="display:flex;justify-content:flex-end;margin-top:8px;">
+      <button id="{btn_id}" type="button" style="background:#fff;border:1px solid rgba(0,0,0,0.15);padding:6px 10px;border-radius:8px;font-size:12px;cursor:pointer;">
+        Snapshot aktualisieren
+      </button>
+    </div>
     <script src="https://api.mapbox.com/mapbox-gl-js/v2.15.0/mapbox-gl.js"></script>
+    <script src="https://unpkg.com/streamlit-component-lib@1.4.0/dist/index.js"></script>
     <script>
       mapboxgl.accessToken = "{token}";
       const map = new mapboxgl.Map({{
@@ -687,6 +694,23 @@ def render_3d_preview_html(lat: float, lng: float, zoom: float, bearing: float, 
           }}
         }});
       }});
+      const sendSnapshot = (reason) => {{
+        try {{
+          const dataUrl = map.getCanvas().toDataURL("image/png");
+          Streamlit.setComponentValue({{ dataUrl, reason, ts: Date.now() }});
+        }} catch (e) {{
+          console.warn("Snapshot failed", e);
+        }}
+      }};
+      map.on("load", () => {{
+        Streamlit.setComponentReady();
+        sendSnapshot("load");
+      }});
+      map.on("moveend", () => sendSnapshot("moveend"));
+      const btn = document.getElementById("{btn_id}");
+      if (btn) {{
+        btn.addEventListener("click", () => sendSnapshot("manual"));
+      }}
     </script>
     """
 
@@ -1425,6 +1449,7 @@ ss_init("micro_3d_enabled", False)
 ss_init("micro_3d_zoom", 16.2)
 ss_init("micro_3d_pitch", 60.0)
 ss_init("micro_3d_bearing", 20.0)
+ss_init("micro_3d_snapshot_png_b64", "")
 
 ss_init("macro_zoom", 9)
 ss_init("micro_zoom", 17)
@@ -1570,7 +1595,17 @@ if st.session_state.step == 1:
                         bearing=float(st.session_state.micro_3d_bearing),
                         pitch=float(st.session_state.micro_3d_pitch),
                     )
-                    st.components.v1.html(html, height=400, scrolling=False)
+                    snapshot_payload = st.components.v1.html(html, height=440, scrolling=False)
+                    if snapshot_payload:
+                        if isinstance(snapshot_payload, dict):
+                            snapshot_payload = (
+                                snapshot_payload.get("dataUrl")
+                                or snapshot_payload.get("data_url")
+                                or snapshot_payload.get("value")
+                                or ""
+                            )
+                        if snapshot_payload:
+                            st.session_state.micro_3d_snapshot_png_b64 = snapshot_payload
             else:
                 mi = try_build_map_with_fallback(lat, lng, zoom=int(st.session_state.micro_zoom), pois=micro_pois, show_distances=bool(st.session_state.micro_show_markers))
                 st.image(mi, use_container_width=True)
@@ -2350,6 +2385,22 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
             size_bottom, w_px_bottom, h_px_bottom = mapbox_size_for_slot(slot_w, half_h)
             if not wow_img:
+                snapshot_payload = st.session_state.get("micro_3d_snapshot_png_b64") or ""
+                if isinstance(snapshot_payload, dict):
+                    snapshot_payload = (
+                        snapshot_payload.get("dataUrl")
+                        or snapshot_payload.get("data_url")
+                        or snapshot_payload.get("value")
+                        or ""
+                    )
+                if snapshot_payload:
+                    if "base64," in snapshot_payload:
+                        snapshot_payload = snapshot_payload.split("base64,", 1)[1]
+                    try:
+                        wow_img = BytesIO(base64.b64decode(snapshot_payload))
+                    except Exception:
+                        wow_img = None
+            if not wow_img:
                 wow_img = render_3d_snapshot(
                     lat,
                     lng,
@@ -2402,15 +2453,31 @@ def build_pptx() -> Tuple[BytesIO, str]:
         slot_w = right_w - 0.20
         slot_h = 5.70
         _, w_px, h_px = mapbox_size_for_slot(slot_w, slot_h)
-        micro_snapshot = render_3d_snapshot(
-            lat,
-            lng,
-            zoom=float(st.session_state.micro_3d_zoom),
-            bearing=float(st.session_state.micro_3d_bearing),
-            pitch=float(st.session_state.micro_3d_pitch),
-            target_w=w_px * 2,
-            target_h=h_px * 2,
-        )
+        snapshot_payload = st.session_state.get("micro_3d_snapshot_png_b64") or ""
+        if isinstance(snapshot_payload, dict):
+            snapshot_payload = (
+                snapshot_payload.get("dataUrl")
+                or snapshot_payload.get("data_url")
+                or snapshot_payload.get("value")
+                or ""
+            )
+        if snapshot_payload:
+            if "base64," in snapshot_payload:
+                snapshot_payload = snapshot_payload.split("base64,", 1)[1]
+            try:
+                micro_snapshot = BytesIO(base64.b64decode(snapshot_payload))
+            except Exception:
+                micro_snapshot = None
+        if not micro_snapshot:
+            micro_snapshot = render_3d_snapshot(
+                lat,
+                lng,
+                zoom=float(st.session_state.micro_3d_zoom),
+                bearing=float(st.session_state.micro_3d_bearing),
+                pitch=float(st.session_state.micro_3d_pitch),
+                target_w=w_px * 2,
+                target_h=h_px * 2,
+            )
     info_left_map_right(
         s4,
         "Mikrolage / Analyse",
