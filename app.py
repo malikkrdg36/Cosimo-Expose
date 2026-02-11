@@ -2121,7 +2121,7 @@ def build_company_about_text_extra(managing_director: str) -> str:
 # PPTX BUILD
 # ============================================================
 def build_pptx() -> Tuple[BytesIO, str]:
-        # --- Templates ---
+    # --- Templates ---
     deck_tpl_path = os.path.join(ASSETS_DIR, "Deckblatt.pptx")
     bg_tpl_path   = os.path.join(ASSETS_DIR, "Hintergrund.pptx")
     prs = Presentation(deck_tpl_path) if os.path.exists(deck_tpl_path) else Presentation()
@@ -2156,565 +2156,565 @@ def build_pptx() -> Tuple[BytesIO, str]:
     RIGHT_MARGIN = M
     CONTENT_W = W - CONTENT_X - RIGHT_MARGIN
 
-def _set_text_keep_format(shape, value: str):
-    """Set text while keeping the existing formatting (font/color/shadow/etc.) of the template."""
-    try:
-        tf = shape.text_frame
-    except Exception:
-        return
-    if tf is None:
-        return
-    # ensure at least one paragraph/run
-    p = tf.paragraphs[0] if tf.paragraphs else tf.add_paragraph()
-    if p.runs:
-        p.runs[0].text = value
-        # clear remaining runs but keep formatting intact
-        for r in p.runs[1:]:
-            r.text = ""
-    else:
-        run = p.add_run()
-        run.text = value
-    # clear extra paragraphs
-    for p2 in tf.paragraphs[1:]:
-        for r in p2.runs:
-            r.text = ""
-        p2.text = ""
+    def _set_text_keep_format(shape, value: str):
+        """Set text while keeping the existing formatting (font/color/shadow/etc.) of the template."""
+        try:
+            tf = shape.text_frame
+        except Exception:
+            return
+        if tf is None:
+            return
+        # ensure at least one paragraph/run
+        p = tf.paragraphs[0] if tf.paragraphs else tf.add_paragraph()
+        if p.runs:
+            p.runs[0].text = value
+            # clear remaining runs but keep formatting intact
+            for r in p.runs[1:]:
+                r.text = ""
+        else:
+            run = p.add_run()
+            run.text = value
+        # clear extra paragraphs
+        for p2 in tf.paragraphs[1:]:
+            for r in p2.runs:
+                r.text = ""
+            p2.text = ""
 
-def _find_shape_by_name(slide, name: str):
-    for sh in slide.shapes:
-        if sh.name == name:
-            return sh
-    return None
+    def _find_shape_by_name(slide, name: str):
+        for sh in slide.shapes:
+            if sh.name == name:
+                return sh
+        return None
 
-def _remove_shape(shape):
-    try:
-        shape.element.getparent().remove(shape.element)
-    except Exception:
+    def _remove_shape(shape):
+        try:
+            shape.element.getparent().remove(shape.element)
+        except Exception:
+            pass
+
+    def _clone_shapes_from_template(dst_slide, src_slide):
+        """Copy all shapes from src_slide into dst_slide (keeps vector shapes + formatting)."""
+        if not src_slide:
+            return
+        for shp in src_slide.shapes:
+            el = shp.element
+            new_el = copy.deepcopy(el)
+            # insert before extLst to keep z-order stable
+            dst_slide.shapes._spTree.insert_element_before(new_el, 'p:extLst')
+
+    def add_templated_slide(title_txt: str, subtitle_txt: str = ""):
+        slide = prs.slides.add_slide(prs.slide_layouts[6])
+        # Background/Header from Hintergrund.pptx
+        if bg_slide_tpl:
+            _clone_shapes_from_template(slide, bg_slide_tpl)
+            title_shape = _find_shape_by_name(slide, "Textfeld 1")
+            if title_shape:
+                _set_text_keep_format(title_shape, title_txt)
+        else:
+            # fallback: simple header if template missing
+            set_bg(slide, BG)
+            rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
+            add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
+
+        # optional subtitle (small, unobtrusive)
+        if subtitle_txt:
+            add_textbox(slide, CONTENT_X, 0.98, 9.10, 0.28, subtitle_txt, size=11.0, color=GREY)
+        return slide
+
+
+    # Backwards-Compat: falls irgendwo noch header2() verwendet wird
+    def header2(slide, title_txt: str, subtitle_txt: str = ""):
+        # nicht mehr verwendet – Slides werden über add_templated_slide erzeugt
         pass
 
-def _clone_shapes_from_template(dst_slide, src_slide):
-    """Copy all shapes from src_slide into dst_slide (keeps vector shapes + formatting)."""
-    if not src_slide:
-        return
-    for shp in src_slide.shapes:
-        el = shp.element
-        new_el = copy.deepcopy(el)
-        # insert before extLst to keep z-order stable
-        dst_slide.shapes._spTree.insert_element_before(new_el, 'p:extLst')
+    # Slide 1 - Deckblatt (aus Deckblatt.pptx)
+    if os.path.exists(deck_tpl_path) and len(prs.slides) >= 1:
+        s1 = prs.slides[0]
+        # Titel / Projektart
+        shp_title = _find_shape_by_name(s1, "Textfeld 21")
+        if shp_title:
+            _set_text_keep_format(shp_title, st.session_state.projektart)
 
-def add_templated_slide(title_txt: str, subtitle_txt: str = ""):
-    slide = prs.slides.add_slide(prs.slide_layouts[6])
-    # Background/Header from Hintergrund.pptx
-    if bg_slide_tpl:
-        _clone_shapes_from_template(slide, bg_slide_tpl)
-        title_shape = _find_shape_by_name(slide, "Textfeld 1")
-        if title_shape:
-            _set_text_keep_format(title_shape, title_txt)
+        # Adresse (Street + City-District)
+        shp_addr = _find_shape_by_name(s1, "Textfeld 22")
+        if shp_addr:
+            addr_line2 = f"{st.session_state.city} - {st.session_state.district}".strip(" -")
+            _set_text_keep_format(shp_addr, f"{st.session_state.street_full}\n{addr_line2}")
+
+        # Impressum (Textfeld 23) ABSOLUT NICHT anfassen
+
+        # Bild ersetzen (Picture 24)
+        try:
+            pic = _find_shape_by_name(s1, "Picture 24")
+            if pic:
+                left, top, width, height = pic.left, pic.top, pic.width, pic.height
+                _remove_shape(pic)
+                # cover crop in hoher Qualität
+                dpi = 220
+                target_w_px = max(1, int((width / 914400) * dpi))
+                target_h_px = max(1, int((height / 914400) * dpi))
+                deck_buf = fit_image_cover(st.session_state.deckbild, target_w_px, target_h_px)
+                if deck_buf:
+                    deck_buf.seek(0)
+                    s1.shapes.add_picture(deck_buf, left, top, width=width, height=height)
+        except Exception:
+            pass
     else:
-        # fallback: simple header if template missing
-        set_bg(slide, BG)
-        rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
-        add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
+        # Fallback, falls Template nicht vorhanden (alte Logik, aber schlicht)
+        s1 = prs.slides.add_slide(prs.slide_layouts[6])
+        set_bg(s1, BG)
+        add_textbox(s1, 0.60, 0.35, 12.0, 0.6, st.session_state.projektart, size=26, bold=True, color=TEXT)
+        safe_add_image(s1, deck_buf, 0, TOP_H, W, H-TOP_H, placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
-    # optional subtitle (small, unobtrusive)
-    if subtitle_txt:
-        add_textbox(slide, CONTENT_X, 0.98, 9.10, 0.28, subtitle_txt, size=11.0, color=GREY)
-    return slide
+        # Slide 2 - Vorhabensbeschreibung / Eckdaten
+        s2 = prs.slides.add_slide(prs.slide_layouts[6])
+        header2(
+            s2,
+            "Vorhabensbeschreibung / Eckdaten",
+            f"{st.session_state.city} - {st.session_state.street_full}",
+        )
 
+        TOP_Y = 1.28
+        GRID_H = 6.05
+        PAD = 0.12
+        GAP_X = 0.22
+        GAP_Y = 0.18
 
-# Backwards-Compat: falls irgendwo noch header2() verwendet wird
-def header2(slide, title_txt: str, subtitle_txt: str = ""):
-    # nicht mehr verwendet – Slides werden über add_templated_slide erzeugt
-    pass
+        full_x = CONTENT_X
+        full_w = CONTENT_W
 
-# Slide 1 - Deckblatt (aus Deckblatt.pptx)
-if os.path.exists(deck_tpl_path) and len(prs.slides) >= 1:
-    s1 = prs.slides[0]
-    # Titel / Projektart
-    shp_title = _find_shape_by_name(s1, "Textfeld 21")
-    if shp_title:
-        _set_text_keep_format(shp_title, st.session_state.projektart)
+        kpi_h = 1.28
+        kpi_row_1x4(
+            s2,
+            [
+                ("BGF gesamt", area(sum_bgf, 0) if sum_bgf else "-"),
+                ("Nutzfläche", area(sum_nf, 0) if sum_nf else "-"),
+                ("NM / Monat", euro(total_month, 0) if total_month else "-"),
+                ("NME p.a.", euro(total_year, 0) if total_year else "-"),
+            ],
+            x0=full_x + PAD, y0=TOP_Y + PAD, w=full_w - 2 * PAD, h=kpi_h - 2 * PAD
+        )
 
-    # Adresse (Street + City-District)
-    shp_addr = _find_shape_by_name(s1, "Textfeld 22")
-    if shp_addr:
-        addr_line2 = f"{st.session_state.city} - {st.session_state.district}".strip(" -")
-        _set_text_keep_format(shp_addr, f"{st.session_state.street_full}\n{addr_line2}")
+        below_y = TOP_Y + kpi_h + GAP_Y
+        below_h = GRID_H - kpi_h - GAP_Y
 
-    # Impressum (Textfeld 23) ABSOLUT NICHT anfassen
+        left_w = 7.15
+        right_w = full_w - left_w - GAP_X
+        left_x = full_x
+        right_x = full_x + left_w + GAP_X
 
-    # Bild ersetzen (Picture 24)
-    try:
-        pic = _find_shape_by_name(s1, "Picture 24")
-        if pic:
-            left, top, width, height = pic.left, pic.top, pic.width, pic.height
-            _remove_shape(pic)
-            # cover crop in hoher Qualität
-            dpi = 220
-            target_w_px = max(1, int((width / 914400) * dpi))
-            target_h_px = max(1, int((height / 914400) * dpi))
-            deck_buf = fit_image_cover(st.session_state.deckbild, target_w_px, target_h_px)
-            if deck_buf:
-                deck_buf.seek(0)
-                s1.shapes.add_picture(deck_buf, left, top, width=width, height=height)
-    except Exception:
-        pass
-else:
-    # Fallback, falls Template nicht vorhanden (alte Logik, aber schlicht)
-    s1 = prs.slides.add_slide(prs.slide_layouts[6])
-    set_bg(s1, BG)
-    add_textbox(s1, 0.60, 0.35, 12.0, 0.6, st.session_state.projektart, size=26, bold=True, color=TEXT)
-    safe_add_image(s1, deck_buf, 0, TOP_H, W, H-TOP_H, placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+        rect(s2, left_x, below_y, left_w, below_h, fill=SOFT, line=LINEC, lw=1)
+        rect(s2, right_x, below_y, right_w, below_h, fill=SOFT, line=LINEC, lw=1)
 
-    # Slide 2 - Vorhabensbeschreibung / Eckdaten
-    s2 = prs.slides.add_slide(prs.slide_layouts[6])
-    header2(
-        s2,
-        "Vorhabensbeschreibung / Eckdaten",
-        f"{st.session_state.city} - {st.session_state.street_full}",
-    )
+        desc_h = 1.55
+        desc_x = left_x + PAD
+        desc_y = below_y + PAD
+        desc_w = left_w - 2 * PAD
 
-    TOP_Y = 1.28
-    GRID_H = 6.05
-    PAD = 0.12
-    GAP_X = 0.22
-    GAP_Y = 0.18
+        rect(s2, desc_x, desc_y, desc_w, desc_h, fill=TILE, line=LINEC, lw=1)
 
-    full_x = CONTENT_X
-    full_w = CONTENT_W
+        desc_text = build_project_description_text_kurzeln()
 
-    kpi_h = 1.28
-    kpi_row_1x4(
-        s2,
-        [
-            ("BGF gesamt", area(sum_bgf, 0) if sum_bgf else "-"),
-            ("Nutzfläche", area(sum_nf, 0) if sum_nf else "-"),
-            ("NM / Monat", euro(total_month, 0) if total_month else "-"),
-            ("NME p.a.", euro(total_year, 0) if total_year else "-"),
-        ],
-        x0=full_x + PAD, y0=TOP_Y + PAD, w=full_w - 2 * PAD, h=kpi_h - 2 * PAD
-    )
+        add_text_autofit(
+            s2, desc_x + 0.16, desc_y + 0.12, desc_w - 0.26, desc_h - 0.24,
+            desc_text, start_size=9.6, min_size=7.8, color=TEXT, align=PP_ALIGN.JUSTIFY, v_anchor=MSO_ANCHOR.MIDDLE
+        )
 
-    below_y = TOP_Y + kpi_h + GAP_Y
-    below_h = GRID_H - kpi_h - GAP_Y
+        table_x = left_x + PAD
+        table_y = desc_y + desc_h + GAP_Y
+        table_w = left_w - 2 * PAD
+        table_h = below_h - (table_y - below_y) - PAD - 0.22
 
-    left_w = 7.15
-    right_w = full_w - left_w - GAP_X
-    left_x = full_x
-    right_x = full_x + left_w + GAP_X
+        rect(s2, table_x, table_y, table_w, table_h, fill=TILE, line=LINEC, lw=1)
+        add_table(
+            s2,
+            x=table_x + 0.06, y=table_y + 0.06,
+            w=table_w - 0.12, h=table_h - 0.12,
+            rows=rows_table,
+            header_fill=TABLE_GREY, header_text=RGBColor(255, 255, 255),
+            zebra_a=RGBColor(255, 255, 255), zebra_b=RGBColor(248, 248, 248),
+            text_color=RGBColor(20, 20, 20), border_hex="D0D0D0"
+        )
 
-    rect(s2, left_x, below_y, left_w, below_h, fill=SOFT, line=LINEC, lw=1)
-    rect(s2, right_x, below_y, right_w, below_h, fill=SOFT, line=LINEC, lw=1)
+        if footnote_free:
+            add_textbox(s2, table_x, table_y + table_h + 0.06, table_w, 0.30,
+                        footnote_free,
+                        size=9.0, color=GREY, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE, pad=6)
 
-    desc_h = 1.55
-    desc_x = left_x + PAD
-    desc_y = below_y + PAD
-    desc_w = left_w - 2 * PAD
+        img_pad = PAD
+        inner_rx = right_x + img_pad
+        inner_ry = below_y + img_pad
+        inner_rw = right_w - 2 * img_pad
+        inner_rh = below_h - 2 * img_pad
+        img_gap = 0.18
+        each_h = (inner_rh - img_gap) / 2
 
-    rect(s2, desc_x, desc_y, desc_w, desc_h, fill=TILE, line=LINEC, lw=1)
+        rect(s2, inner_rx, inner_ry, inner_rw, each_h, fill=TILE, line=LINEC, lw=1)
+        safe_add_image(s2, deck_buf, inner_rx + 0.06, inner_ry + 0.06, inner_rw - 0.12, each_h - 0.12,
+                       placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
-    desc_text = build_project_description_text_kurzeln()
+        v2 = fit_image_cover(all_visus[0], 3200, 1800) if len(all_visus) >= 1 else None
+        rect(s2, inner_rx, inner_ry + each_h + img_gap, inner_rw, each_h, fill=TILE, line=LINEC, lw=1)
+        safe_add_image(s2, v2, inner_rx + 0.06, inner_ry + each_h + img_gap + 0.06, inner_rw - 0.12, each_h - 0.12,
+                       placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
-    add_text_autofit(
-        s2, desc_x + 0.16, desc_y + 0.12, desc_w - 0.26, desc_h - 0.24,
-        desc_text, start_size=9.6, min_size=7.8, color=TEXT, align=PP_ALIGN.JUSTIFY, v_anchor=MSO_ANCHOR.MIDDLE
-    )
+        # Slide 3/4 - Makro / Mikro
+        lat, lng, _ = resolve_location_for_maps()
+        macro_pois = pick_pois_for_macro(lat, lng)
+        micro_pois = pick_pois_for_micro(lat, lng)
 
-    table_x = left_x + PAD
-    table_y = desc_y + desc_h + GAP_Y
-    table_w = left_w - 2 * PAD
-    table_h = below_h - (table_y - below_y) - PAD - 0.22
+        def info_left_map_right(slide, title_txt, sub_txt, zoom, pois, prompt_txt, show_distances=True, split_map=False, wow_img: Optional[BytesIO] = None, override_map_img: Optional[BytesIO] = None):
+            header2(slide, title_txt, sub_txt)
 
-    rect(s2, table_x, table_y, table_w, table_h, fill=TILE, line=LINEC, lw=1)
-    add_table(
-        s2,
-        x=table_x + 0.06, y=table_y + 0.06,
-        w=table_w - 0.12, h=table_h - 0.12,
-        rows=rows_table,
-        header_fill=TABLE_GREY, header_text=RGBColor(255, 255, 255),
-        zebra_a=RGBColor(255, 255, 255), zebra_b=RGBColor(248, 248, 248),
-        text_color=RGBColor(20, 20, 20), border_hex="D0D0D0"
-    )
+            left_w = 5.85
+            gap_x = 0.22
+            right_x = CONTENT_X + left_w + gap_x
+            right_w = CONTENT_W - left_w - gap_x
 
-    if footnote_free:
-        add_textbox(s2, table_x, table_y + table_h + 0.06, table_w, 0.30,
-                    footnote_free,
-                    size=9.0, color=GREY, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE, pad=6)
+            rect(slide, CONTENT_X, 1.35, left_w, 5.90, fill=SOFT, line=LINEC, lw=1)
 
-    img_pad = PAD
-    inner_rx = right_x + img_pad
-    inner_ry = below_y + img_pad
-    inner_rw = right_w - 2 * img_pad
-    inner_rh = below_h - 2 * img_pad
-    img_gap = 0.18
-    each_h = (inner_rh - img_gap) / 2
+            rect(slide, CONTENT_X + 0.14, 1.53, left_w - 0.28, 2.92, fill=TILE, line=LINEC, lw=1)
+            txt = sanitize_ai(ai_text(prompt_txt), max_chars=1600)
+            add_text_autofit(slide, CONTENT_X + 0.26, 1.64, left_w - 0.52, 2.70, txt,
+                             start_size=9.6, min_size=7.0, color=TEXT, align=PP_ALIGN.JUSTIFY)
 
-    rect(s2, inner_rx, inner_ry, inner_rw, each_h, fill=TILE, line=LINEC, lw=1)
-    safe_add_image(s2, deck_buf, inner_rx + 0.06, inner_ry + 0.06, inner_rw - 0.12, each_h - 0.12,
-                   placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+            list_x = CONTENT_X + 0.14
+            list_y = 4.62
+            list_w = left_w - 0.28
+            list_h = 2.63
 
-    v2 = fit_image_cover(all_visus[0], 3200, 1800) if len(all_visus) >= 1 else None
-    rect(s2, inner_rx, inner_ry + each_h + img_gap, inner_rw, each_h, fill=TILE, line=LINEC, lw=1)
-    safe_add_image(s2, v2, inner_rx + 0.06, inner_ry + each_h + img_gap + 0.06, inner_rw - 0.12, each_h - 0.12,
-                   placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+            rect(slide, list_x, list_y, list_w, list_h, fill=TILE, line=LINEC, lw=1)
+            draw_poi_list_vertical(slide, list_x, list_y, list_w, list_h, pois, PALETTE)
 
-    # Slide 3/4 - Makro / Mikro
-    lat, lng, _ = resolve_location_for_maps()
-    macro_pois = pick_pois_for_macro(lat, lng)
-    micro_pois = pick_pois_for_micro(lat, lng)
+            rect(slide, right_x, 1.35, right_w, 5.90, fill=SOFT, line=LINEC, lw=1)
+            slot_x = right_x + 0.10
+            slot_y = 1.45
+            slot_w = right_w - 0.20
+            slot_h = 5.70
+            if override_map_img:
+                size_map, w_px, h_px = mapbox_size_for_slot(slot_w, slot_h)
+                override_fit = fit_image_cover(override_map_img, w_px * 2, h_px * 2) if override_map_img else None
+                safe_add_image(slide, override_fit, slot_x, slot_y, slot_w, slot_h,
+                               placeholder_text="Karte nicht verfügbar.", placeholder_color=GREY)
+            elif split_map:
+                half_h = slot_h / 2.0
+                size_top, w_px_top, h_px_top = mapbox_size_for_slot(slot_w, half_h)
+                mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, show_distances=bool(show_distances), size=size_top, scale=2)
+                top_img = fit_image_cover(mp, w_px_top * 2, h_px_top * 2) if mp else None
+                rect(slide, slot_x, slot_y, slot_w, half_h, fill=TILE, line=LINEC, lw=1)
+                safe_add_image(slide, top_img, slot_x + 0.03, slot_y + 0.03, slot_w - 0.06, half_h - 0.06,
+                               placeholder_text="Karte nicht verfügbar.", placeholder_color=GREY)
 
-    def info_left_map_right(slide, title_txt, sub_txt, zoom, pois, prompt_txt, show_distances=True, split_map=False, wow_img: Optional[BytesIO] = None, override_map_img: Optional[BytesIO] = None):
-        header2(slide, title_txt, sub_txt)
-
-        left_w = 5.85
-        gap_x = 0.22
-        right_x = CONTENT_X + left_w + gap_x
-        right_w = CONTENT_W - left_w - gap_x
-
-        rect(slide, CONTENT_X, 1.35, left_w, 5.90, fill=SOFT, line=LINEC, lw=1)
-
-        rect(slide, CONTENT_X + 0.14, 1.53, left_w - 0.28, 2.92, fill=TILE, line=LINEC, lw=1)
-        txt = sanitize_ai(ai_text(prompt_txt), max_chars=1600)
-        add_text_autofit(slide, CONTENT_X + 0.26, 1.64, left_w - 0.52, 2.70, txt,
-                         start_size=9.6, min_size=7.0, color=TEXT, align=PP_ALIGN.JUSTIFY)
-
-        list_x = CONTENT_X + 0.14
-        list_y = 4.62
-        list_w = left_w - 0.28
-        list_h = 2.63
-
-        rect(slide, list_x, list_y, list_w, list_h, fill=TILE, line=LINEC, lw=1)
-        draw_poi_list_vertical(slide, list_x, list_y, list_w, list_h, pois, PALETTE)
-
-        rect(slide, right_x, 1.35, right_w, 5.90, fill=SOFT, line=LINEC, lw=1)
-        slot_x = right_x + 0.10
-        slot_y = 1.45
-        slot_w = right_w - 0.20
-        slot_h = 5.70
-        if override_map_img:
-            size_map, w_px, h_px = mapbox_size_for_slot(slot_w, slot_h)
-            override_fit = fit_image_cover(override_map_img, w_px * 2, h_px * 2) if override_map_img else None
-            safe_add_image(slide, override_fit, slot_x, slot_y, slot_w, slot_h,
-                           placeholder_text="Karte nicht verfügbar.", placeholder_color=GREY)
-        elif split_map:
-            half_h = slot_h / 2.0
-            size_top, w_px_top, h_px_top = mapbox_size_for_slot(slot_w, half_h)
-            mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, show_distances=bool(show_distances), size=size_top, scale=2)
-            top_img = fit_image_cover(mp, w_px_top * 2, h_px_top * 2) if mp else None
-            rect(slide, slot_x, slot_y, slot_w, half_h, fill=TILE, line=LINEC, lw=1)
-            safe_add_image(slide, top_img, slot_x + 0.03, slot_y + 0.03, slot_w - 0.06, half_h - 0.06,
-                           placeholder_text="Karte nicht verfügbar.", placeholder_color=GREY)
-
-            size_bottom, w_px_bottom, h_px_bottom = mapbox_size_for_slot(slot_w, half_h)
-            if not wow_img:
-                snapshot_payload = st.session_state.get("micro_3d_snapshot_png_b64") or ""
-                if isinstance(snapshot_payload, dict):
-                    snapshot_payload = (
-                        snapshot_payload.get("dataUrl")
-                        or snapshot_payload.get("data_url")
-                        or snapshot_payload.get("value")
-                        or ""
+                size_bottom, w_px_bottom, h_px_bottom = mapbox_size_for_slot(slot_w, half_h)
+                if not wow_img:
+                    snapshot_payload = st.session_state.get("micro_3d_snapshot_png_b64") or ""
+                    if isinstance(snapshot_payload, dict):
+                        snapshot_payload = (
+                            snapshot_payload.get("dataUrl")
+                            or snapshot_payload.get("data_url")
+                            or snapshot_payload.get("value")
+                            or ""
+                        )
+                    if not isinstance(snapshot_payload, str):
+                        snapshot_payload = ""
+                    if snapshot_payload:
+                        if "base64," in snapshot_payload:
+                            snapshot_payload = snapshot_payload.split("base64,", 1)[1]
+                        try:
+                            wow_img = BytesIO(base64.b64decode(snapshot_payload))
+                        except Exception:
+                            wow_img = None
+                if not wow_img:
+                    micro_3d_zoom = st.session_state.get("micro_3d_zoom", 16.2)
+                    micro_3d_bearing = st.session_state.get("micro_3d_bearing", 20.0)
+                    micro_3d_pitch = st.session_state.get("micro_3d_pitch", 60.0)
+                    wow_img = render_3d_snapshot(
+                        lat,
+                        lng,
+                        zoom=float(micro_3d_zoom),
+                        bearing=float(micro_3d_bearing),
+                        pitch=float(micro_3d_pitch),
+                        target_w=w_px_bottom * 2,
+                        target_h=h_px_bottom * 2,
                     )
-                if not isinstance(snapshot_payload, str):
-                    snapshot_payload = ""
-                if snapshot_payload:
-                    if "base64," in snapshot_payload:
-                        snapshot_payload = snapshot_payload.split("base64,", 1)[1]
-                    try:
-                        wow_img = BytesIO(base64.b64decode(snapshot_payload))
-                    except Exception:
-                        wow_img = None
-            if not wow_img:
+                if not wow_img:
+                    wow_img = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=[], show_distances=False, size=size_bottom, scale=2)
+                wow_fit = fit_image_cover(wow_img, w_px_bottom * 2, h_px_bottom * 2) if wow_img else None
+                rect(slide, slot_x, slot_y + half_h, slot_w, half_h, fill=TILE, line=LINEC, lw=1)
+                safe_add_image(slide, wow_fit, slot_x + 0.03, slot_y + half_h + 0.03, slot_w - 0.06, half_h - 0.06,
+                               placeholder_text="3D-Ansicht nicht verfügbar.", placeholder_color=GREY)
+            else:
+                size_map, w_px, h_px = mapbox_size_for_slot(slot_w, slot_h)
+                mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, show_distances=bool(show_distances), size=size_map, scale=2)
+                mp_fit = fit_image_cover(mp, w_px * 2, h_px * 2) if mp else None
+                safe_add_image(slide, mp_fit, slot_x, slot_y, slot_w, slot_h,
+                               placeholder_text="Karte nicht verfügbar.", placeholder_color=GREY)
+
+        s3 = prs.slides.add_slide(prs.slide_layouts[6])
+        macro_prompt = (
+            f"Erstelle einen bankentauglichen Zusatztext zur Makrolage (120-170 Wörter) "
+            f"für {st.session_state.street_full}, {st.session_state.city}. "
+            f"Fokus: Einbindung in Stadt/Region, überregionale Anbindung (Straße/Schiene), Umfeld. Keine erfundenen Zahlen."
+        )
+        info_left_map_right(
+            s3,
+            "Makrolage / Analyse",
+            f"{st.session_state.city} - {st.session_state.street_full}",
+            zoom=int(st.session_state.macro_zoom),
+            pois=macro_pois,
+            prompt_txt=macro_prompt,
+            show_distances=bool(st.session_state.macro_show_markers),
+        )
+
+        s4 = prs.slides.add_slide(prs.slide_layouts[6])
+        micro_prompt = (
+            f"Erstelle einen bankentauglichen Zusatztext zur Mikrolage (120-170 Wörter) "
+            f"fuer {st.session_state.street_full}, {st.session_state.city} ({st.session_state.district}). "
+            f"Fokus: Nahversorgung, ÖPNV, Umfeld, Nutzungsqualität. Keine erfundenen Zahlen."
+        )
+        micro_snapshot = None
+        if "use_3d" not in st.session_state:
+            st.session_state["use_3d"] = bool(st.session_state.get("micro_3d_enabled", False))
+        use_3d = bool(st.session_state.get("use_3d", False))
+        if use_3d:
+            left_w = 5.85
+            gap_x = 0.22
+            right_w = CONTENT_W - left_w - gap_x
+            slot_w = right_w - 0.20
+            slot_h = 5.70
+            _, w_px, h_px = mapbox_size_for_slot(slot_w, slot_h)
+            snapshot_payload = st.session_state.get("micro_3d_snapshot_png_b64") or ""
+            if isinstance(snapshot_payload, dict):
+                snapshot_payload = (
+                    snapshot_payload.get("dataUrl")
+                    or snapshot_payload.get("data_url")
+                    or snapshot_payload.get("value")
+                    or ""
+                )
+            if not isinstance(snapshot_payload, str):
+                snapshot_payload = ""
+            if snapshot_payload:
+                if "base64," in snapshot_payload:
+                    snapshot_payload = snapshot_payload.split("base64,", 1)[1]
+                try:
+                    micro_snapshot = BytesIO(base64.b64decode(snapshot_payload))
+                except Exception:
+                    micro_snapshot = None
+            if not micro_snapshot:
                 micro_3d_zoom = st.session_state.get("micro_3d_zoom", 16.2)
                 micro_3d_bearing = st.session_state.get("micro_3d_bearing", 20.0)
                 micro_3d_pitch = st.session_state.get("micro_3d_pitch", 60.0)
-                wow_img = render_3d_snapshot(
+                micro_snapshot = render_3d_snapshot(
                     lat,
                     lng,
                     zoom=float(micro_3d_zoom),
                     bearing=float(micro_3d_bearing),
                     pitch=float(micro_3d_pitch),
-                    target_w=w_px_bottom * 2,
-                    target_h=h_px_bottom * 2,
+                    target_w=w_px * 2,
+                    target_h=h_px * 2,
                 )
-            if not wow_img:
-                wow_img = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=[], show_distances=False, size=size_bottom, scale=2)
-            wow_fit = fit_image_cover(wow_img, w_px_bottom * 2, h_px_bottom * 2) if wow_img else None
-            rect(slide, slot_x, slot_y + half_h, slot_w, half_h, fill=TILE, line=LINEC, lw=1)
-            safe_add_image(slide, wow_fit, slot_x + 0.03, slot_y + half_h + 0.03, slot_w - 0.06, half_h - 0.06,
-                           placeholder_text="3D-Ansicht nicht verfügbar.", placeholder_color=GREY)
-        else:
-            size_map, w_px, h_px = mapbox_size_for_slot(slot_w, slot_h)
-            mp = try_build_map_with_fallback(lat, lng, zoom=zoom, pois=pois, show_distances=bool(show_distances), size=size_map, scale=2)
-            mp_fit = fit_image_cover(mp, w_px * 2, h_px * 2) if mp else None
-            safe_add_image(slide, mp_fit, slot_x, slot_y, slot_w, slot_h,
-                           placeholder_text="Karte nicht verfügbar.", placeholder_color=GREY)
+        info_left_map_right(
+            s4,
+            "Mikrolage / Analyse",
+            f"{st.session_state.city} - {st.session_state.street_full}",
+            zoom=int(st.session_state.micro_zoom),
+            pois=micro_pois,
+            prompt_txt=micro_prompt,
+            show_distances=bool(st.session_state.micro_show_markers),
+            override_map_img=micro_snapshot,
+        )
 
-    s3 = prs.slides.add_slide(prs.slide_layouts[6])
-    macro_prompt = (
-        f"Erstelle einen bankentauglichen Zusatztext zur Makrolage (120-170 Wörter) "
-        f"für {st.session_state.street_full}, {st.session_state.city}. "
-        f"Fokus: Einbindung in Stadt/Region, überregionale Anbindung (Straße/Schiene), Umfeld. Keine erfundenen Zahlen."
-    )
-    info_left_map_right(
-        s3,
-        "Makrolage / Analyse",
-        f"{st.session_state.city} - {st.session_state.street_full}",
-        zoom=int(st.session_state.macro_zoom),
-        pois=macro_pois,
-        prompt_txt=macro_prompt,
-        show_distances=bool(st.session_state.macro_show_markers),
-    )
+        # Flurkarte
+        if flurkarte:
+            s5 = add_templated_slide("Aktuelle Flurkarte", f"{st.session_state.city} - {st.session_state.street_full}")
+            rect(s5, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
+            pic = fit_image_contain(flurkarte, 3600, 2200)
+            rect(s5, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
+            safe_add_image(s5, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
 
-    s4 = prs.slides.add_slide(prs.slide_layouts[6])
-    micro_prompt = (
-        f"Erstelle einen bankentauglichen Zusatztext zur Mikrolage (120-170 Wörter) "
-        f"fuer {st.session_state.street_full}, {st.session_state.city} ({st.session_state.district}). "
-        f"Fokus: Nahversorgung, ÖPNV, Umfeld, Nutzungsqualität. Keine erfundenen Zahlen."
-    )
-    micro_snapshot = None
-    if "use_3d" not in st.session_state:
-        st.session_state["use_3d"] = bool(st.session_state.get("micro_3d_enabled", False))
-    use_3d = bool(st.session_state.get("use_3d", False))
-    if use_3d:
-        left_w = 5.85
-        gap_x = 0.22
-        right_w = CONTENT_W - left_w - gap_x
-        slot_w = right_w - 0.20
-        slot_h = 5.70
-        _, w_px, h_px = mapbox_size_for_slot(slot_w, slot_h)
-        snapshot_payload = st.session_state.get("micro_3d_snapshot_png_b64") or ""
-        if isinstance(snapshot_payload, dict):
-            snapshot_payload = (
-                snapshot_payload.get("dataUrl")
-                or snapshot_payload.get("data_url")
-                or snapshot_payload.get("value")
-                or ""
-            )
-        if not isinstance(snapshot_payload, str):
-            snapshot_payload = ""
-        if snapshot_payload:
-            if "base64," in snapshot_payload:
-                snapshot_payload = snapshot_payload.split("base64,", 1)[1]
-            try:
-                micro_snapshot = BytesIO(base64.b64decode(snapshot_payload))
-            except Exception:
-                micro_snapshot = None
-        if not micro_snapshot:
-            micro_3d_zoom = st.session_state.get("micro_3d_zoom", 16.2)
-            micro_3d_bearing = st.session_state.get("micro_3d_bearing", 20.0)
-            micro_3d_pitch = st.session_state.get("micro_3d_pitch", 60.0)
-            micro_snapshot = render_3d_snapshot(
-                lat,
-                lng,
-                zoom=float(micro_3d_zoom),
-                bearing=float(micro_3d_bearing),
-                pitch=float(micro_3d_pitch),
-                target_w=w_px * 2,
-                target_h=h_px * 2,
-            )
-    info_left_map_right(
-        s4,
-        "Mikrolage / Analyse",
-        f"{st.session_state.city} - {st.session_state.street_full}",
-        zoom=int(st.session_state.micro_zoom),
-        pois=micro_pois,
-        prompt_txt=micro_prompt,
-        show_distances=bool(st.session_state.micro_show_markers),
-        override_map_img=micro_snapshot,
-    )
+        # Galleries
+        def gallery_construction(title_txt: str, uploads: List):
+            if not uploads:
+                return
+            imgs = [u for u in uploads if u]
+            while imgs:
+                s = prs.slides.add_slide(prs.slide_layouts[6])
+                header2(s, title_txt, f"{st.session_state.city} - {st.session_state.projektart}")
+                rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
 
-    # Flurkarte
-    if flurkarte:
-        s5 = add_templated_slide("Aktuelle Flurkarte", f"{st.session_state.city} - {st.session_state.street_full}")
-        rect(s5, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
-        pic = fit_image_contain(flurkarte, 3600, 2200)
-        rect(s5, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
-        safe_add_image(s5, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
+                batch = imgs[:8]
+                imgs = imgs[8:]
+                n = len(batch)
+                x0, y0 = CONTENT_X + 0.22, 1.42
+                area_w, area_h = CONTENT_W - 0.44, 5.76
+                gapg = 0.18
 
-    # Galleries
-    def gallery_construction(title_txt: str, uploads: List):
-        if not uploads:
-            return
-        imgs = [u for u in uploads if u]
-        while imgs:
-            s = prs.slides.add_slide(prs.slide_layouts[6])
-            header2(s, title_txt, f"{st.session_state.city} - {st.session_state.projektart}")
-            rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
-
-            batch = imgs[:8]
-            imgs = imgs[8:]
-            n = len(batch)
-            x0, y0 = CONTENT_X + 0.22, 1.42
-            area_w, area_h = CONTENT_W - 0.44, 5.76
-            gapg = 0.18
-
-            if n <= 3:
-                cols, rowsN = n, 1
-            elif n == 4:
-                cols, rowsN = 2, 2
-            elif n in (5, 6):
-                cols, rowsN = 3, 2
-            else:
-                cols, rowsN = 4, 2
-
-            cell_w = (area_w - gapg * (cols - 1)) / cols
-            cell_h = (area_h - gapg * (rowsN - 1)) / rowsN
-
-            for i in range(n):
-                r = i // cols
-                c = i % cols
-                if r == rowsN - 1:
-                    last_row_count = n - (cols * (rowsN - 1))
-                    shift = (((cols - last_row_count) * (cell_w + gapg)) / 2.0) if last_row_count < cols else 0.0
+                if n <= 3:
+                    cols, rowsN = n, 1
+                elif n == 4:
+                    cols, rowsN = 2, 2
+                elif n in (5, 6):
+                    cols, rowsN = 3, 2
                 else:
-                    shift = 0.0
-                x = x0 + c * (cell_w + gapg) + shift
-                y = y0 + r * (cell_h + gapg)
-                rect(s, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
-                pic = fit_image_cover(batch[i], int(cell_w * 1000), int(cell_h * 1000))
-                safe_add_image(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
+                    cols, rowsN = 4, 2
 
-    def gallery_visuals_hero(title_txt: str, deck: Optional[BytesIO], uploads: List):
-        vis = []
-        if deck:
-            vis.append(deck)
-        for u in uploads or []:
-            if u:
-                vis.append(u)
-        if not vis:
-            return
-        first_batch = True
-        remaining = vis[:]
-        while remaining:
-            sN = prs.slides.add_slide(prs.slide_layouts[6])
-            header2(sN, title_txt, f"{st.session_state.city} - {st.session_state.projektart}")
-            rect(sN, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
+                cell_w = (area_w - gapg * (cols - 1)) / cols
+                cell_h = (area_h - gapg * (rowsN - 1)) / rowsN
 
-            batch = remaining[:8]
-            remaining = remaining[8:]
-            n = len(batch)
-            x0b, y0b = CONTENT_X + 0.22, 1.42
-            area_wb, area_hb = CONTENT_W - 0.44, 5.76
-            gapb = 0.18
+                for i in range(n):
+                    r = i // cols
+                    c = i % cols
+                    if r == rowsN - 1:
+                        last_row_count = n - (cols * (rowsN - 1))
+                        shift = (((cols - last_row_count) * (cell_w + gapg)) / 2.0) if last_row_count < cols else 0.0
+                    else:
+                        shift = 0.0
+                    x = x0 + c * (cell_w + gapg) + shift
+                    y = y0 + r * (cell_h + gapg)
+                    rect(s, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
+                    pic = fit_image_cover(batch[i], int(cell_w * 1000), int(cell_h * 1000))
+                    safe_add_image(s, pic, x + 0.06, y + 0.06, cell_w - 0.12, cell_h - 0.12)
 
-            if n <= 3:
-                cols, rowsN = n, 1
-            elif n == 4:
-                cols, rowsN = 2, 2
-            elif n in (5, 6):
-                cols, rowsN = 3, 2
-            else:
-                cols, rowsN = 4, 2
+        def gallery_visuals_hero(title_txt: str, deck: Optional[BytesIO], uploads: List):
+            vis = []
+            if deck:
+                vis.append(deck)
+            for u in uploads or []:
+                if u:
+                    vis.append(u)
+            if not vis:
+                return
+            first_batch = True
+            remaining = vis[:]
+            while remaining:
+                sN = prs.slides.add_slide(prs.slide_layouts[6])
+                header2(sN, title_txt, f"{st.session_state.city} - {st.session_state.projektart}")
+                rect(sN, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
 
-            cell_w = (area_wb - gapb * (cols - 1)) / cols
-            cell_h = (area_hb - gapb * (rowsN - 1)) / rowsN
+                batch = remaining[:8]
+                remaining = remaining[8:]
+                n = len(batch)
+                x0b, y0b = CONTENT_X + 0.22, 1.42
+                area_wb, area_hb = CONTENT_W - 0.44, 5.76
+                gapb = 0.18
 
-            for i in range(n):
-                r = i // cols
-                c = i % cols
-                x = x0b + c * (cell_w + gapb)
-                y = y0b + r * (cell_h + gapb)
-                rect(sN, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
-                inner_pad = 0.04 if (first_batch and i == 0) else 0.06
-                img = fit_image_cover(batch[i], int(cell_w * 1000), int(cell_h * 1000))
-                safe_add_image(sN, img, x + inner_pad, y + inner_pad, cell_w - (inner_pad * 2), cell_h - (inner_pad * 2))
-            first_batch = False
+                if n <= 3:
+                    cols, rowsN = n, 1
+                elif n == 4:
+                    cols, rowsN = 2, 2
+                elif n in (5, 6):
+                    cols, rowsN = 3, 2
+                else:
+                    cols, rowsN = 4, 2
 
-    if bauten_imgs:
-        construction_title = (st.session_state.get("bautenstand_text") or "").strip()
-        if not construction_title:
-            construction_title = st.session_state.get("gallery_title_choice", "Bilder aktueller Bautenstand")
-        gallery_construction(construction_title, bauten_imgs)
+                cell_w = (area_wb - gapb * (cols - 1)) / cols
+                cell_h = (area_hb - gapb * (rowsN - 1)) / rowsN
 
-    if deck_buf or all_visus:
-        gallery_visuals_hero("Visualisierungen", deck_buf, all_visus)
+                for i in range(n):
+                    r = i // cols
+                    c = i % cols
+                    x = x0b + c * (cell_w + gapb)
+                    y = y0b + r * (cell_h + gapb)
+                    rect(sN, x, y, cell_w, cell_h, fill=TILE, line=LINEC, lw=1)
+                    inner_pad = 0.04 if (first_batch and i == 0) else 0.06
+                    img = fit_image_cover(batch[i], int(cell_w * 1000), int(cell_h * 1000))
+                    safe_add_image(sN, img, x + inner_pad, y + inner_pad, cell_w - (inner_pad * 2), cell_h - (inner_pad * 2))
+                first_batch = False
 
-    # Grundrisse
-    if floorplans:
-        for fp in floorplans:
-            s = prs.slides.add_slide(prs.slide_layouts[6])
-            header2(s, "Grundriss", f"{st.session_state.city} - {st.session_state.street_full}")
-            rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
-            rect(s, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
-            pic = fit_image_contain(fp, 3600, 2200)
-            safe_add_image(s, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
+        if bauten_imgs:
+            construction_title = (st.session_state.get("bautenstand_text") or "").strip()
+            if not construction_title:
+                construction_title = st.session_state.get("gallery_title_choice", "Bilder aktueller Bautenstand")
+            gallery_construction(construction_title, bauten_imgs)
 
-    # Letzte Folie
-    org_left_text_de = (
-        "Cosimo Investment Group GmbH ist ein inhabergeführtes Familienunternehmen mit Sitz in Duisburg "
-        "und seit 1995 erfolgreich im deutschen Immobilienmarkt tätig. Hauptgesellschafter und Geschäftsführer "
-        "ist Herr Dipl.-Ing. Oral Coskun.\n\n"
-        "Der Tätigkeitsschwerpunkt der Unternehmensgruppe liegt im Ankauf, der Planung, Projektentwicklung, "
-        "baulichen Umsetzung sowie der mittel- bis langfristigen Bestandshaltung von Wohn- und Gewerbeimmobilien. "
-        "Ergaäzend erfolgt der Verkauf ausgewählter Projekte nach Fertigstellung.\n\n"
-        "Die Cosimo Group deckt wesentliche Wertschoepfungsstufen gruppenintern ab - von der Projektentwicklung "
-        "und Ingenieurleistung über die Bauausführung bis hin zum Asset- und Property-Management."
-    )
+        if deck_buf or all_visus:
+            gallery_visuals_hero("Visualisierungen", deck_buf, all_visus)
 
-    org_text_extra = build_company_about_text_extra(managing_director)
-    org_text = (org_left_text_de + "\n\n" + org_text_extra).strip()
+        # Grundrisse
+        if floorplans:
+            for fp in floorplans:
+                s = prs.slides.add_slide(prs.slide_layouts[6])
+                header2(s, "Grundriss", f"{st.session_state.city} - {st.session_state.street_full}")
+                rect(s, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
+                rect(s, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
+                pic = fit_image_contain(fp, 3600, 2200)
+                safe_add_image(s, pic, CONTENT_X + 0.16, 1.51, CONTENT_W - 0.32, 5.58)
 
-    org_diagram_buf = load_org_diagram()
-    ref_imgs_bufs = load_ref_images()
+        # Letzte Folie
+        org_left_text_de = (
+            "Cosimo Investment Group GmbH ist ein inhabergeführtes Familienunternehmen mit Sitz in Duisburg "
+            "und seit 1995 erfolgreich im deutschen Immobilienmarkt tätig. Hauptgesellschafter und Geschäftsführer "
+            "ist Herr Dipl.-Ing. Oral Coskun.\n\n"
+            "Der Tätigkeitsschwerpunkt der Unternehmensgruppe liegt im Ankauf, der Planung, Projektentwicklung, "
+            "baulichen Umsetzung sowie der mittel- bis langfristigen Bestandshaltung von Wohn- und Gewerbeimmobilien. "
+            "Ergaäzend erfolgt der Verkauf ausgewählter Projekte nach Fertigstellung.\n\n"
+            "Die Cosimo Group deckt wesentliche Wertschoepfungsstufen gruppenintern ab - von der Projektentwicklung "
+            "und Ingenieurleistung über die Bauausführung bis hin zum Asset- und Property-Management."
+        )
 
-    s_last = prs.slides.add_slide(prs.slide_layouts[6])
-    header2(s_last, "Investor / Organigramm", f"{company_name}")
+        org_text_extra = build_company_about_text_extra(managing_director)
+        org_text = (org_left_text_de + "\n\n" + org_text_extra).strip()
 
-    M2 = M
-    full_w = W - 2 * M2
-    content_y = 1.30
-    content_h = 6.05
-    top_y = content_y
-    top_h = 3.55
-    gapc = 0.24
-    col_w = (full_w - gapc) / 2
-    left_x = M2
-    right_x = M2 + col_w + gapc
+        org_diagram_buf = load_org_diagram()
+        ref_imgs_bufs = load_ref_images()
 
-    rect(s_last, left_x, top_y, col_w, top_h, fill=SOFT, line=LINEC, lw=1)
-    rect(s_last, right_x, top_y, col_w, top_h, fill=SOFT, line=LINEC, lw=1)
+        s_last = prs.slides.add_slide(prs.slide_layouts[6])
+        header2(s_last, "Investor / Organigramm", f"{company_name}")
 
-    pad_in = 0.14
-    rect(s_last, left_x + pad_in, top_y + pad_in, col_w - 2 * pad_in, top_h - 2 * pad_in, fill=TILE, line=LINEC, lw=1)
-    add_text_autofit(
-        s_last,
-        left_x + pad_in + 0.06, top_y + pad_in + 0.06,
-        col_w - 2 * pad_in - 0.12, top_h - 2 * pad_in - 0.12,
-        org_text,
-        start_size=10.0, min_size=7.0, color=TEXT, align=PP_ALIGN.JUSTIFY
-    )
+        M2 = M
+        full_w = W - 2 * M2
+        content_y = 1.30
+        content_h = 6.05
+        top_y = content_y
+        top_h = 3.55
+        gapc = 0.24
+        col_w = (full_w - gapc) / 2
+        left_x = M2
+        right_x = M2 + col_w + gapc
 
-    if org_diagram_buf:
-        dimg = fit_image_cover(org_diagram_buf, 3000, 1800)
-        inner_pad = 0.10
-        rect(s_last, right_x + inner_pad, top_y + inner_pad, col_w - 2 * inner_pad, top_h - 2 * inner_pad, fill=TILE, line=LINEC, lw=1)
-        safe_add_image(s_last, dimg, right_x + inner_pad + 0.05, top_y + inner_pad + 0.05, col_w - 2 * inner_pad - 0.10, top_h - 2 * inner_pad - 0.10)
-    else:
-        add_textbox(s_last, right_x + pad_in, top_y + (top_h / 2) - 0.25, col_w - 2 * pad_in, 0.5,
-                    "Organigramm fehlt in /assets/organigramm.*", size=12.0, color=GREY, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
+        rect(s_last, left_x, top_y, col_w, top_h, fill=SOFT, line=LINEC, lw=1)
+        rect(s_last, right_x, top_y, col_w, top_h, fill=SOFT, line=LINEC, lw=1)
 
-    ref_y = top_y + top_h + 0.22
-    ref_h = (content_y + content_h) - ref_y
-    ref_x = M2
-    ref_w = full_w
-    gap2 = 0.22
-    card_w = (ref_w - 3 * gap2) / 4
-    card_h = ref_h
+        pad_in = 0.14
+        rect(s_last, left_x + pad_in, top_y + pad_in, col_w - 2 * pad_in, top_h - 2 * pad_in, fill=TILE, line=LINEC, lw=1)
+        add_text_autofit(
+            s_last,
+            left_x + pad_in + 0.06, top_y + pad_in + 0.06,
+            col_w - 2 * pad_in - 0.12, top_h - 2 * pad_in - 0.12,
+            org_text,
+            start_size=10.0, min_size=7.0, color=TEXT, align=PP_ALIGN.JUSTIFY
+        )
 
-    for i in range(4):
-        x = ref_x + i * (card_w + gap2)
-        y = ref_y
-        rect(s_last, x, y, card_w, card_h, fill=SOFT, line=LINEC, lw=1)
-
-        img_buf = ref_imgs_bufs[i] if i < len(ref_imgs_bufs) else None
-        if img_buf:
-            pic = fit_image_cover(img_buf, 2400, 1500)
-            pad_img = 0.12
-            safe_add_image(s_last, pic, x + pad_img, y + pad_img, card_w - 2 * pad_img, card_h - 2 * pad_img)
+        if org_diagram_buf:
+            dimg = fit_image_cover(org_diagram_buf, 3000, 1800)
+            inner_pad = 0.10
+            rect(s_last, right_x + inner_pad, top_y + inner_pad, col_w - 2 * inner_pad, top_h - 2 * inner_pad, fill=TILE, line=LINEC, lw=1)
+            safe_add_image(s_last, dimg, right_x + inner_pad + 0.05, top_y + inner_pad + 0.05, col_w - 2 * inner_pad - 0.10, top_h - 2 * inner_pad - 0.10)
         else:
-            add_textbox(s_last, x + 0.12, y + (card_h / 2) - 0.2, card_w - 0.24, 0.4,
-                        "Kein Bild vorhanden.", size=10.5, color=GREY, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
+            add_textbox(s_last, right_x + pad_in, top_y + (top_h / 2) - 0.25, col_w - 2 * pad_in, 0.5,
+                        "Organigramm fehlt in /assets/organigramm.*", size=12.0, color=GREY, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
+
+        ref_y = top_y + top_h + 0.22
+        ref_h = (content_y + content_h) - ref_y
+        ref_x = M2
+        ref_w = full_w
+        gap2 = 0.22
+        card_w = (ref_w - 3 * gap2) / 4
+        card_h = ref_h
+
+        for i in range(4):
+            x = ref_x + i * (card_w + gap2)
+            y = ref_y
+            rect(s_last, x, y, card_w, card_h, fill=SOFT, line=LINEC, lw=1)
+
+            img_buf = ref_imgs_bufs[i] if i < len(ref_imgs_bufs) else None
+            if img_buf:
+                pic = fit_image_cover(img_buf, 2400, 1500)
+                pad_img = 0.12
+                safe_add_image(s_last, pic, x + pad_img, y + pad_img, card_w - 2 * pad_img, card_h - 2 * pad_img)
+            else:
+                add_textbox(s_last, x + 0.12, y + (card_h / 2) - 0.2, card_w - 0.24, 0.4,
+                            "Kein Bild vorhanden.", size=10.5, color=GREY, align=PP_ALIGN.CENTER, v_anchor=MSO_ANCHOR.MIDDLE)
 
     out = BytesIO()
     prs.save(out)
