@@ -2156,6 +2156,9 @@ def build_pptx() -> Tuple[BytesIO, str]:
     RIGHT_MARGIN = M
     CONTENT_W = W - CONTENT_X - RIGHT_MARGIN
 
+    # Deckblatt-Bildpuffer (immer definiert)
+    deck_buf: Optional[BytesIO] = None
+
     def _set_text_keep_format(shape, value: str):
         """Set text while keeping the existing formatting (font/color/shadow/etc.) of the template."""
         try:
