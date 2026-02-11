@@ -159,7 +159,6 @@ if not st.session_state.cosimo_logged_in:
 # ============================================================
 import re
 import math
-import copy
 import requests
 from io import BytesIO
 from typing import List, Dict, Tuple, Optional
@@ -2121,9 +2120,6 @@ def build_company_about_text_extra(managing_director: str) -> str:
 # PPTX BUILD
 # ============================================================
 def build_pptx() -> Tuple[BytesIO, str]:
-    template_path = os.path.join("assets", "templates", "template_nr2.pptx")
-    template_prs = Presentation(template_path) if os.path.exists(template_path) else None
-
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -2159,60 +2155,8 @@ def build_pptx() -> Tuple[BytesIO, str]:
         else:
             set_bg(slide, BG)
 
-    def add_global_watermark(slide):
-        wm = slide.shapes.add_textbox(Inches(W - 4.2), Inches(0.10), Inches(4.0), Inches(7.2))
-        tf = wm.text_frame
-        tf.clear()
-        p = tf.paragraphs[0]
-        p.text = "!"
-        p.alignment = PP_ALIGN.CENTER
-        run = p.runs[0]
-        run.font.size = Pt(250)
-        run.font.bold = True
-        run.font.color.rgb = RGBColor(210, 210, 210)
-        wm.line.fill.background()
-        wm.fill.background()
-        wm.element.getparent().remove(wm.element)
-        slide.shapes._spTree.insert(2, wm.element)
-
-    def apply_nr2_cover(slide, image_buf: Optional[BytesIO]):
-        if not template_prs or len(template_prs.slides) == 0:
-            return False
-        src = template_prs.slides[0]
-        for shp in src.shapes:
-            slide.shapes._spTree.insert_element_before(copy.deepcopy(shp.element), 'p:extLst')
-
-        pic_shapes = [sh for sh in slide.shapes if sh.shape_type == 13]
-        if image_buf and pic_shapes:
-            target_pic = max(pic_shapes, key=lambda sh: int(sh.width) * int(sh.height))
-            safe_add_image(
-                slide,
-                fit_image_cover(image_buf, int(target_pic.width), int(target_pic.height)),
-                target_pic.left / 914400,
-                target_pic.top / 914400,
-                target_pic.width / 914400,
-                target_pic.height / 914400,
-                placeholder_text="Kein Bild vorhanden.",
-                placeholder_color=GREY,
-            )
-
-        addr_line = f"{st.session_state.street_full}\n{st.session_state.zip} {st.session_state.city}"
-        company_lines = "\n".join(build_company_lines_for_businesscard(managing_director)[:3])
-        for sh in slide.shapes:
-            if not getattr(sh, "has_text_frame", False):
-                continue
-            txt = (sh.text_frame.text or "").strip()
-            if "Bürogebäude" in txt or "Neubau" in txt:
-                sh.text_frame.text = st.session_state.projektart or "Projekt"
-            elif "Am Borsigturm" in txt:
-                sh.text_frame.text = addr_line
-            elif "Cosimo Investment" in txt:
-                sh.text_frame.text = f"{company_lines}\nStand: {stand_val}"
-        return True
-
     def header2(slide, title_txt: str, subtitle_txt: str = ""):
         add_background(slide)
-        add_global_watermark(slide)
         rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
 
         add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
@@ -2276,36 +2220,32 @@ def build_pptx() -> Tuple[BytesIO, str]:
     total_year = float(totals["sum_nme"] or 0.0)
     footnote_free = (st.session_state.get("free_footnote") or "").strip()
 
-    # Slide 1 - Deckblatt (Nr.2 Vorlage)
+    # Slide 1 - Deckblatt
     s1 = prs.slides.add_slide(prs.slide_layouts[6])
-    used_nr2_cover = apply_nr2_cover(s1, deck_buf)
-    if not used_nr2_cover:
-        header2(s1, st.session_state.projektart, f"{st.session_state.city}")
+    header2(s1, st.session_state.projektart, f"{st.session_state.city}")
 
-        image_y = TOP_H
-        image_h = H - TOP_H
-        safe_add_image(s1, deck_buf, 0, image_y, W, image_h,
-                       placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+    image_y = TOP_H
+    image_h = H - TOP_H
+    safe_add_image(s1, deck_buf, 0, image_y, W, image_h,
+                   placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
-        info_w, info_h = 5.20, 1.18
-        info_x, info_y = CONTENT_X + 0.25, 5.90
-        addr_box = rect(s1, info_x, info_y, info_w, info_h, fill=TILE, line=LINEC, lw=1)
-        _set_shape_fill_transparency(addr_box, alpha=0.10)
-        rect(s1, info_x, info_y, 0.08, info_h, fill=ACC, line=ACC, lw=0)
+    info_w, info_h = 5.20, 1.18
+    info_x, info_y = CONTENT_X + 0.25, 5.90
+    addr_box = rect(s1, info_x, info_y, info_w, info_h, fill=TILE, line=LINEC, lw=1)
+    _set_shape_fill_transparency(addr_box, alpha=0.10)
+    rect(s1, info_x, info_y, 0.08, info_h, fill=ACC, line=ACC, lw=0)
 
-        add_textbox(s1, info_x + 0.24, info_y + 0.12, info_w - 0.34, 0.42, st.session_state.street_full, size=13.0, bold=True, color=TEXT)
-        add_textbox(s1, info_x + 0.24, info_y + 0.52, info_w - 0.34, 0.30, f"{st.session_state.district} - {st.session_state.city}", size=10.8, color=GREY)
-        add_textbox(s1, info_x + 0.24, info_y + 0.82, info_w - 0.34, 0.26, f"Stand: {stand_val}", size=10.2, color=GREY)
+    add_textbox(s1, info_x + 0.24, info_y + 0.12, info_w - 0.34, 0.42, st.session_state.street_full, size=13.0, bold=True, color=TEXT)
+    add_textbox(s1, info_x + 0.24, info_y + 0.52, info_w - 0.34, 0.30, f"{st.session_state.district} - {st.session_state.city}", size=10.8, color=GREY)
+    add_textbox(s1, info_x + 0.24, info_y + 0.82, info_w - 0.34, 0.26, f"Stand: {stand_val}", size=10.2, color=GREY)
 
-        company_businesscard_overlay(
-            s1,
-            CONTENT_X + CONTENT_W - 3.20, 1.45,
-            3.20, 1.85,
-            build_company_lines_for_businesscard(managing_director),
-            show_title=False,
-        )
-
-    add_global_watermark(s1)
+    company_businesscard_overlay(
+        s1,
+        CONTENT_X + CONTENT_W - 3.20, 1.45,
+        3.20, 1.85,
+        build_company_lines_for_businesscard(managing_director),
+        show_title=False,
+    )
 
     # Slide 2 - Vorhabensbeschreibung / Eckdaten
     s2 = prs.slides.add_slide(prs.slide_layouts[6])
