@@ -172,7 +172,7 @@ from pptx import Presentation
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-from pptx.enum.shapes import MSO_SHAPE
+from pptx.enum.shapes import MSO_SHAPE, MSO_SHAPE_TYPE
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.oxml.ns import qn
 
@@ -2120,459 +2120,19 @@ def build_company_about_text_extra(managing_director: str) -> str:
 # PPTX BUILD
 # ============================================================
 def build_pptx() -> Tuple[BytesIO, str]:
-    """
-    Export:
-    - UI/Localhost bleibt unverändert.
-    - Wenn template_nr2.pptx im gleichen Ordner liegt, wird dieses Template 1:1 befüllt.
-    - Fallback: altes, programmatic Layout.
-    """
-    template_path = os.path.join(os.path.dirname(__file__), "template_nr2.pptx")
-    if os.path.exists(template_path):
-        try:
-            return build_pptx_from_template(template_path)
-        except Exception as e:
-            try:
-                st.warning(f"Template-Export fehlgeschlagen, nutze Fallback-Layout. Grund: {e}")
-            except Exception:
-                pass
-            return build_pptx_legacy()
-    return build_pptx_legacy()
-
-
-def build_pptx_from_template(template_path: str) -> Tuple[BytesIO, str]:
-    from pptx import Presentation as _Presentation
-    from pptx.enum.shapes import MSO_SHAPE_TYPE as _MSO_SHAPE_TYPE
-
-    prs = _Presentation(template_path)
-
-    EMU_PER_INCH = 914400
-
-    def _emu_to_in(emu: int) -> float:
-        return float(emu) / EMU_PER_INCH
-
-    def _shape_remove(sh):
-        try:
-            sh._element.getparent().remove(sh._element)
-        except Exception:
-            pass
-
-    def _find_text_shape(slide, must_contain: str):
-        key = (must_contain or "").strip().lower()
-        for sh in slide.shapes:
-            if getattr(sh, "has_text_frame", False):
-                t = (sh.text or "").strip().lower()
-                if key and key in t:
-                    return sh
-        return None
-
-    def _find_shape_by_name(slide, name: str):
-        for sh in slide.shapes:
-            if getattr(sh, "name", "") == name:
-                return sh
-        return None
-
-    def _set_text_keep_style(shape, new_text: str):
-        if not shape or not getattr(shape, "has_text_frame", False):
-            return
-        tf = shape.text_frame
-        # Style aus erstem Run ziehen (falls vorhanden)
-        proto = None
-        try:
-            if tf.paragraphs and tf.paragraphs[0].runs:
-                proto = tf.paragraphs[0].runs[0].font
-        except Exception:
-            proto = None
-
-        tf.clear()
-        p = tf.paragraphs[0]
-        p.text = ""
-        # Mehrzeilig sauber als Absätze setzen
-        lines = (new_text or "").splitlines() or [""]
-        first = True
-        for line in lines:
-            if first:
-                rp = p
-                first = False
-            else:
-                rp = tf.add_paragraph()
-            run = rp.add_run()
-            run.text = line
-            if proto:
-                try:
-                    run.font.name = proto.name
-                except Exception:
-                    pass
-                try:
-                    run.font.size = proto.size
-                except Exception:
-                    pass
-                try:
-                    run.font.bold = proto.bold
-                except Exception:
-                    pass
-                try:
-                    run.font.italic = proto.italic
-                except Exception:
-                    pass
-                try:
-                    run.font.color.rgb = proto.color.rgb
-                except Exception:
-                    pass
-
-    def _fit_for_shape(img_src, shape, mode="cover") -> Optional[BytesIO]:
-        if not img_src or not shape:
-            return None
-        w_in = _emu_to_in(shape.width)
-        h_in = _emu_to_in(shape.height)
-        # DPI für saubere PPT-Qualität
-        dpi = 170
-        target_w = max(400, min(2200, int(round(w_in * dpi))))
-        target_h = max(400, min(2200, int(round(h_in * dpi))))
-        if mode == "contain":
-            return fit_image_contain(img_src, target_w, target_h)
-        return fit_image_cover(img_src, target_w, target_h)
-
-    def _replace_picture(slide, pic_shape, new_img_src, mode="cover"):
-        if not pic_shape:
-            return
-        buf = _fit_for_shape(new_img_src, pic_shape, mode=mode)
-        if not buf:
-            return
-        left, top, width, height = pic_shape.left, pic_shape.top, pic_shape.width, pic_shape.height
-        _shape_remove(pic_shape)
-        buf.seek(0)
-        slide.shapes.add_picture(buf, left, top, width=width, height=height)
-
-    def _format_km(meters: Optional[float]) -> str:
-        if meters is None:
-            return "-"
-        km = float(meters) / 1000.0
-        # 1 Nachkommastelle, deutsch
-        s = f"{km:.1f}".replace(".", ",")
-        return f"{s} km"
-
-    def _macro_distance_line(pois: List[Dict]) -> str:
-        # 3 wichtigste: Hbf/Flughafen/Messe/Bahnhof ... (sortiert kommt schon)
-        parts = []
-        for p in (pois or [])[:3]:
-            name = (p.get("name") or p.get("label") or "").strip()
-            dist = _format_km(p.get("distance_m"))
-            if name:
-                parts.append(f"{name}\t\t{dist}")
-        return "       ".join(parts)
-
-    def _micro_dist_text(pois: List[Dict]) -> str:
-        # Struktur wie im Template: 1 Standort / 2 ÖPNV / 3 Nahversorgung / 4 Hotels
-        addr = f"{st.session_state.city} {st.session_state.district} „{st.session_state.street_full}“".strip()
-        lines = []
-        lines.append(f"1   Projektstandort / {addr}")
-        # Gruppen
-        def take(label, n):
-            out = [p for p in (pois or []) if (p.get("label") or "").lower().startswith(label.lower())]
-            out = out[:n]
-            return out
-
-        oepnv = take("Bahnhof", 2)
-        nahv = take("Supermarkt", 2)
-        hotels = take("Hotel", 2)
-
-        if oepnv:
-            lines.append("2   ÖPNV")
-            for p in oepnv:
-                lines.append(f"     {p.get('label','ÖPNV')}: {p.get('name','-')}\t\t{_format_km(p.get('distance_m'))}")
-        if nahv:
-            lines.append("3   Nahversorgung")
-            for p in nahv:
-                lines.append(f"     {p.get('label','Nahversorgung')}: {p.get('name','-')}\t\t{_format_km(p.get('distance_m'))}")
-        if hotels:
-            lines.append("4   Hotels")
-            for p in hotels:
-                lines.append(f"     {p.get('label','Hotel')}: {p.get('name','-')}\t\t{_format_km(p.get('distance_m'))}")
-
-        return "\n".join(lines)
-
     # ------------------------------------------------------------
-    # Daten aus Localhost (bestehende Logik)
+    # PPTX Templates (in /assets)
+    #   - Deckblatt.pptx   -> Slide 1 (Cover)
+    #   - Hintergrund.pptx -> Background / header for all following slides
     # ------------------------------------------------------------
-    rows_k, totals = build_table_rows_kurzeln()
+    deck_tpl = os.path.join(ASSETS_DIR, "Deckblatt.pptx")
+    bg_tpl = os.path.join(ASSETS_DIR, "Hintergrund.pptx")
 
-    lat, lng, _ = resolve_location_for_maps()
-    macro_pois = pick_pois_for_macro(lat, lng)
-    micro_pois = pick_pois_for_micro(lat, lng)
-
-    # Texte (AI)
-    macro_prompt = (
-        f"Erstelle einen bankentauglichen Zusatztext zur Makrolage (120-170 Wörter) "
-        f"für {st.session_state.street_full}, {st.session_state.city}. "
-        f"Fokus: Einbindung in Stadt/Region, überregionale Anbindung (Straße/Schiene), Umfeld. Keine erfundenen Zahlen."
-    )
-    micro_prompt = (
-        f"Erstelle einen bankentauglichen Zusatztext zur Mikrolage (120-170 Wörter) "
-        f"fuer {st.session_state.street_full}, {st.session_state.city} ({st.session_state.district}). "
-        f"Fokus: Nahversorgung, ÖPNV, Umfeld, Nutzungsqualität. Keine erfundenen Zahlen."
-    )
-
-    macro_text = sanitize_ai(ai_text(macro_prompt), max_chars=1200)
-    micro_text = sanitize_ai(ai_text(micro_prompt), max_chars=1200)
-    vorhaben_text = build_project_description_text_kurzeln()
-
-    # Kartenbilder passend zu den Shape-Slots erzeugen
-    # (Mapbox Static: gmaps_static_image nutzt Mapbox satellite-streets)
-    def _map_img_for_shape(shape, zoom: int, pois: List[Dict], show_markers: bool) -> Optional[BytesIO]:
-        if not shape:
-            return None
-        w_in = _emu_to_in(shape.width)
-        h_in = _emu_to_in(shape.height)
-        # Mapbox size
-        max_dim = 1280
-        ratio = (w_in / h_in) if h_in else 1.0
-        if ratio >= 1:
-            w_px = max_dim
-            h_px = int(round(max_dim / ratio))
-        else:
-            h_px = max_dim
-            w_px = int(round(max_dim * ratio))
-        w_px = max(320, min(max_dim, w_px))
-        h_px = max(320, min(max_dim, h_px))
-        size = f"{w_px}x{h_px}"
-        base = gmaps_static_image(center=f"{lat},{lng}", zoom=int(zoom), size=size, scale=2, maptype="hybrid")
-        if show_markers:
-            return overlay_markers_on_static_map(base, lat, lng, int(zoom), pois, show_poi_badges=True)
-        return overlay_markers_on_static_map(base, lat, lng, int(zoom), [], show_poi_badges=False)
-
-    # ------------------------------------------------------------
-    # Slide 1: Deckblatt
-    # ------------------------------------------------------------
-    slide1 = prs.slides[0]
-    cover_title = f"{st.session_state.projektart}".strip()
-    cover_addr = f"{st.session_state.street_full} {st.session_state.zip} {st.session_state.city} {st.session_state.district}".strip()
-
-    _set_text_keep_style(_find_shape_by_name(slide1, "Textfeld 21"), cover_title)
-    _set_text_keep_style(_find_shape_by_name(slide1, "Textfeld 22"), cover_addr)
-
-    # großes Bild ersetzen (Grafik 3)
-    cover_pic = _find_shape_by_name(slide1, "Grafik 3")
-    _replace_picture(slide1, cover_pic, st.session_state.deckbild, mode="cover")
-
-    # ------------------------------------------------------------
-    # Slide 2: Vorhabensbeschreibung
-    # ------------------------------------------------------------
-    slide2 = prs.slides[1]
-    _set_text_keep_style(_find_shape_by_name(slide2, "Textfeld 3"), vorhaben_text)
-
-    # zwei Bilder rechts: oben Makro, unten Mikro
-    pic_top = _find_shape_by_name(slide2, "Picture 2")
-    pic_bot = _find_shape_by_name(slide2, "Grafik 100")
-
-    macro_img = _map_img_for_shape(pic_top, int(st.session_state.macro_zoom), macro_pois, bool(st.session_state.macro_show_markers))
-    micro_img = _map_img_for_shape(pic_bot, int(st.session_state.micro_zoom), micro_pois, bool(st.session_state.micro_show_markers))
-
-    _replace_picture(slide2, pic_top, macro_img, mode="cover")
-    _replace_picture(slide2, pic_bot, micro_img, mode="cover")
-
-    # ------------------------------------------------------------
-    # Slide 3: Übersicht Eckdaten (Tabellen + Bild)
-    # ------------------------------------------------------------
-    slide3 = prs.slides[2]
-
-    # kleines Bild links (Grafik 7) -> Deckbild oder 1. Bauten-Bild
-    left_img = st.session_state.deckbild or (st.session_state.bauten_imgs[0] if st.session_state.bauten_imgs else None)
-    _replace_picture(slide3, _find_shape_by_name(slide3, "Grafik 7"), left_img, mode="cover")
-
-    # Tabelle 4 (2x2): Grundstück + NF gesamt
-    tbl4 = _find_shape_by_name(slide3, "Tabelle 4")
-    if tbl4 and tbl4.has_table:
-        try:
-            tbl = tbl4.table
-            tbl.cell(0, 1).text = area(float(st.session_state.site_area_m2 or 0.0), 0) if st.session_state.site_area_m2 else "-"
-            tbl.cell(1, 1).text = area(float(totals.get("sum_nf") or 0.0), 0) if totals.get("sum_nf") else "-"
-        except Exception:
-            pass
-
-    # große Miet-/Einheiten-Tabelle (Tabelle 6 + 5): wir mappen aktive Einheiten auf 8 Spalten
-    def _unit_rows_8cols() -> List[List[str]]:
-        active = []
-        for unit_id in st.session_state.active_units:
-            row = st.session_state.unit_data.get(unit_id)
-            if row:
-                active.append(row)
-        computed = [compute_row(r) for r in active]
-        out = []
-        for x in computed:
-            einheit = f"{x.get('code','')}".strip()
-            label = f"{x.get('label','')}".strip()
-            name = f"{einheit} - {label}".strip(" -")
-            nf = area(x.get("nf", 0.0), 0) if x.get("nf") else "-"
-            mieter = (x.get("marker") or "").strip() or "-"
-            nm_m2 = x.get("nm_m2", 0.0)
-            nm_m2_str = (f"{euro(nm_m2, 2)} € / m²" if nm_m2 else "-")
-            nme = x.get("nme_pa", 0.0)
-            nme_str = euro(nme, 0) if nme else "-"
-            out.append([einheit or "-", name or "-", nf, mieter, "-", "-", nm_m2_str, nme_str])
-        return out
-
-    unit_rows = _unit_rows_8cols()
-    tbl6 = _find_shape_by_name(slide3, "Tabelle 6")
-    tbl5 = _find_shape_by_name(slide3, "Tabelle 5")
-
-    def _fill_table_8cols(tbl_shape, rows, start_index, has_header):
-        if not tbl_shape or not tbl_shape.has_table:
-            return start_index
-        tbl = tbl_shape.table
-        r0 = 1 if has_header else 0
-        max_rows = len(tbl.rows) - r0
-        chunk = rows[start_index:start_index + max_rows]
-        # Clear existing (außer Header)
-        for r in range(r0, len(tbl.rows)):
-            for c in range(len(tbl.columns)):
-                tbl.cell(r, c).text = ""
-        # Fill
-        for i, rowvals in enumerate(chunk):
-            r = r0 + i
-            for c, val in enumerate(rowvals[:len(tbl.columns)]):
-                tbl.cell(r, c).text = str(val)
-        return start_index + len(chunk)
-
-    idx = 0
-    idx = _fill_table_8cols(tbl6, unit_rows, idx, has_header=True)
-    _fill_table_8cols(tbl5, unit_rows, idx, has_header=False)
-
-    # ------------------------------------------------------------
-    # Slide 4: Makrolage
-    # ------------------------------------------------------------
-    slide4 = prs.slides[3]
-    _set_text_keep_style(_find_shape_by_name(slide4, "Textfeld 9"), macro_text)
-    _set_text_keep_style(_find_shape_by_name(slide4, "Textfeld 18"), _macro_distance_line(macro_pois))
-    _set_text_keep_style(_find_shape_by_name(slide4, "Textfeld 13"), f"{st.session_state.city} {st.session_state.district} {st.session_state.street_full}".strip())
-
-    macro_map_pic = _find_shape_by_name(slide4, "Grafik 12")
-    macro_map_img = _map_img_for_shape(macro_map_pic, int(st.session_state.macro_zoom), macro_pois, bool(st.session_state.macro_show_markers))
-    _replace_picture(slide4, macro_map_pic, macro_map_img, mode="cover")
-
-    # ------------------------------------------------------------
-    # Slide 5: Mikrolage
-    # ------------------------------------------------------------
-    slide5 = prs.slides[4]
-    _set_text_keep_style(_find_shape_by_name(slide5, "Textfeld 5"), micro_text)
-
-    pic_left = _find_shape_by_name(slide5, "Picture 4")
-    pic_right = _find_shape_by_name(slide5, "Picture 10")
-
-    micro_map_img2 = _map_img_for_shape(pic_left, int(st.session_state.micro_zoom), micro_pois, bool(st.session_state.micro_show_markers))
-    _replace_picture(slide5, pic_left, micro_map_img2, mode="cover")
-
-    # rechts: 3D Snapshot falls aktiv, sonst zweites Mikrobild (ohne Marker)
-    use_3d = bool(st.session_state.get("micro_3d_enabled", False))
-    snap_b64 = st.session_state.get("micro_3d_snapshot_png_b64") if use_3d else None
-    snap_img = None
-    if use_3d and snap_b64:
-        try:
-            snap_img = BytesIO(base64.b64decode(snap_b64))
-        except Exception:
-            snap_img = None
-    if not snap_img and use_3d:
-        try:
-            # Fallback: direkt static ziehen
-            snap_img = fetch_mapbox_3d_static(lat, lng, float(st.session_state.micro_3d_zoom), float(st.session_state.micro_3d_bearing), float(st.session_state.micro_3d_pitch), target_w=1280, target_h=720)
-        except Exception:
-            snap_img = None
-
-    if not snap_img:
-        snap_img = _map_img_for_shape(pic_right, int(st.session_state.micro_zoom), [], False)
-
-    _replace_picture(slide5, pic_right, snap_img, mode="cover")
-
-    # ------------------------------------------------------------
-    # Slide 6: Standortentfernungen
-    # ------------------------------------------------------------
-    slide6 = prs.slides[5]
-    _set_text_keep_style(_find_shape_by_name(slide6, "Textfeld 6"), _micro_dist_text(micro_pois))
-    dist_map_pic = _find_shape_by_name(slide6, "Grafik 4")
-    dist_map_img = _map_img_for_shape(dist_map_pic, int(st.session_state.micro_zoom), micro_pois, True)
-    _replace_picture(slide6, dist_map_pic, dist_map_img, mode="cover")
-
-    # ------------------------------------------------------------
-    # Slides 7-13: Bilderstrecken / Visualisierungen / Grundrisse
-    # ------------------------------------------------------------
-    # Bilder-Pool
-    bauten = list(st.session_state.bauten_imgs or [])
-    visus = list(st.session_state.visu_imgs or [])
-    fps = list(st.session_state.floorplans or [])
-
-    # Slide 7: 2 Luftperspektiven
-    if len(prs.slides) >= 7:
-        s7 = prs.slides[6]
-        pics = [sh for sh in s7.shapes if sh.shape_type == _MSO_SHAPE_TYPE.PICTURE]
-        pics = sorted(pics, key=lambda x: (x.left, x.top))
-        srcs = []
-        if bauten:
-            srcs += bauten[:2]
-        while len(srcs) < 2:
-            srcs.append(st.session_state.flurkarte or st.session_state.deckbild)
-        for i, pic in enumerate(pics[:2]):
-            _replace_picture(s7, pic, srcs[i], mode="cover")
-
-    # Slide 8: Bilder Umgebung (5)
-    if len(prs.slides) >= 8:
-        s8 = prs.slides[7]
-        pics = [sh for sh in s8.shapes if sh.shape_type == _MSO_SHAPE_TYPE.PICTURE]
-        pics = sorted(pics, key=lambda x: (x.left, x.top))
-        srcs = []
-        srcs += bauten[2:2+5] if len(bauten) > 2 else []
-        # Fallback: visus / flurkarte / deckbild
-        fallback_cycle = [st.session_state.flurkarte, st.session_state.deckbild] + visus
-        j = 0
-        while len(srcs) < 5:
-            srcs.append(fallback_cycle[j % len(fallback_cycle)] if fallback_cycle else None)
-            j += 1
-        for i, pic in enumerate(pics[:5]):
-            _replace_picture(s8, pic, srcs[i], mode="cover")
-
-    # Slide 9: Visualisierungen / Innenraum (2)
-    if len(prs.slides) >= 9:
-        s9 = prs.slides[8]
-        pics = [sh for sh in s9.shapes if sh.shape_type == _MSO_SHAPE_TYPE.PICTURE]
-        pics = sorted(pics, key=lambda x: (x.left, x.top))
-        srcs = visus[:2]
-        while len(srcs) < 2:
-            srcs.append(st.session_state.deckbild)
-        for i, pic in enumerate(pics[:2]):
-            _replace_picture(s9, pic, srcs[i], mode="cover")
-
-    # Slides 10-13: Grundrisse je 1 Bild
-    for slide_idx in range(9, 13):  # 0-based -> Slides 10..13
-        if slide_idx >= len(prs.slides):
-            break
-        sl = prs.slides[slide_idx]
-        pics = [sh for sh in sl.shapes if sh.shape_type == _MSO_SHAPE_TYPE.PICTURE]
-        if not pics:
-            continue
-        pic = pics[0]
-        src = fps[slide_idx - 9] if (slide_idx - 9) < len(fps) else (st.session_state.flurkarte or st.session_state.deckbild)
-        _replace_picture(sl, pic, src, mode="contain")
-
-    # ------------------------------------------------------------
-    # Slide 14: Unternehmensstruktur (Text aktualisieren)
-    # ------------------------------------------------------------
-    if len(prs.slides) >= 14:
-        s14 = prs.slides[13]
-        try:
-            about = build_company_about_text_extra(managing_director="Dipl.-Ing. Oral Coskun")
-            _set_text_keep_style(_find_shape_by_name(s14, "Textfeld 9"), about)
-        except Exception:
-            pass
-
-    # Save
-    out = BytesIO()
-    prs.save(out)
-    out.seek(0)
-    fname = f"Expose_{sanitize_filename(st.session_state.city)}_{sanitize_filename(st.session_state.street_full)}.pptx"
-    return out, fname
-
-
-
-def build_pptx_legacy() -> Tuple[BytesIO, str]:
-    prs = Presentation()
+    if os.path.isfile(deck_tpl):
+        prs = Presentation(deck_tpl)
+    else:
+        prs = Presentation()
+    # enforce our working size
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
     W, H = 13.333, 7.5
@@ -2592,29 +2152,61 @@ def build_pptx_legacy() -> Tuple[BytesIO, str]:
     nowb = datetime.now(ZoneInfo("Europe/Berlin"))
     stand_val = nowb.strftime("%d.%m.%Y")
 
-    TOP_H = 1.05
+    # Header/Title area height derived from Hintergrund.pptx
+    TOP_H = 1.50
 
-    #  Einheitliche Ränder (links/rechts/oben/unten konsistent)
-    M = 0.35
-    CONTENT_X = M
-    RIGHT_MARGIN = M
+    # Einheitliche Ränder – links etwas größer, damit das graue '!' frei bleibt
+    M = 0.40
+    CONTENT_X = 1.15
+    RIGHT_MARGIN = 0.40
     CONTENT_W = W - CONTENT_X - RIGHT_MARGIN
 
+    def _send_shape_to_back(slide, shape):
+        """Put a shape behind all other shapes (keeps template elements visible)."""
+        try:
+            spTree = slide.shapes._spTree
+            spTree.remove(shape._element)
+            spTree.insert(0, shape._element)
+        except Exception:
+            pass
+
     def add_background(slide):
-        if background_png:
-            background_png.seek(0)
-            slide.shapes.add_picture(background_png, Inches(0), Inches(0), width=Inches(W), height=Inches(H))
-        else:
-            set_bg(slide, BG)
+        """Apply 'Hintergrund.pptx' look (title line, red accent + grey '!')."""
+        # Solid background
+        set_bg(slide, RGBColor(255, 255, 255))
+
+        # --- Header elements (measured from Hintergrund.pptx) ---
+        # Left red accent block
+        accent = rect(slide, 0.0, 0.56, 0.71, 0.57, fill=RGBColor(211, 47, 47), line=RGBColor(211, 47, 47), lw=0)
+        _send_shape_to_back(slide, accent)
+
+        # Red separator line (thin rectangle)
+        line = rect(slide, 0.92, 1.309, 11.58, 0.02, fill=RGBColor(211, 47, 47), line=RGBColor(211, 47, 47), lw=0)
+        _send_shape_to_back(slide, line)
+
+        # Grey exclamation mark (semi-transparent)
+        ex1 = rect(slide, 0.433, 4.145, 0.707, 2.307, fill=RGBColor(191, 191, 191), line=RGBColor(191, 191, 191), lw=0)
+        _set_shape_fill_transparency(ex1, alpha=0.75)  # opacity ~25%
+        _send_shape_to_back(slide, ex1)
+        ex2 = rect(slide, 0.433, 6.686, 0.707, 0.816, fill=RGBColor(191, 191, 191), line=RGBColor(191, 191, 191), lw=0)
+        _set_shape_fill_transparency(ex2, alpha=0.75)
+        _send_shape_to_back(slide, ex2)
 
     def header2(slide, title_txt: str, subtitle_txt: str = ""):
         add_background(slide)
-        rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
-
-        add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
+        # Title (position from Hintergrund.pptx)
+        t = add_textbox(slide, 0.84, 0.52, 5.14, 0.57, title_txt, size=28.0, bold=True, color=TEXT)
+        # prefer Segoe UI like in template
+        try:
+            for p in t.text_frame.paragraphs:
+                for r in p.runs:
+                    r.font.name = "Segoe UI"
+        except Exception:
+            pass
         if subtitle_txt:
-            add_textbox(slide, CONTENT_X, 0.70, 9.10, 0.30, subtitle_txt, size=11.0, color=GREY)
+            add_textbox(slide, 0.84, 1.06, 8.20, 0.30, subtitle_txt, size=12.0, color=GREY)
 
+        # Logo remains (top right)
         add_logo(slide, logo_png, slide_w=W, x_override=W - RIGHT_MARGIN - 2.00, y_override=0.22, w_override=2.00, h_override=0.70)
 
     def mapbox_size_for_slot(slot_w_in: float, slot_h_in: float) -> Tuple[str, int, int]:
@@ -2672,34 +2264,90 @@ def build_pptx_legacy() -> Tuple[BytesIO, str]:
     total_year = float(totals["sum_nme"] or 0.0)
     footnote_free = (st.session_state.get("free_footnote") or "").strip()
 
-    # Slide 1 - Deckblatt
-    s1 = prs.slides.add_slide(prs.slide_layouts[6])
-    header2(s1, st.session_state.projektart, f"{st.session_state.city}")
+        # Slide 1 - Deckblatt (aus Deckblatt.pptx)
+    if len(prs.slides) >= 1 and os.path.isfile(deck_tpl):
+        s1 = prs.slides[0]
 
-    image_y = TOP_H
-    image_h = H - TOP_H
-    safe_add_image(s1, deck_buf, 0, image_y, W, image_h,
-                   placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+        # ---- Textfelder aus Deckblatt.pptx befüllen ----
+        def _shape_by_name(slide, nm: str):
+            for sh in slide.shapes:
+                if getattr(sh, 'name', '') == nm:
+                    return sh
+            return None
 
-    info_w, info_h = 5.20, 1.18
-    info_x, info_y = CONTENT_X + 0.25, 5.90
-    addr_box = rect(s1, info_x, info_y, info_w, info_h, fill=TILE, line=LINEC, lw=1)
-    _set_shape_fill_transparency(addr_box, alpha=0.10)
-    rect(s1, info_x, info_y, 0.08, info_h, fill=ACC, line=ACC, lw=0)
+        title_shape = _shape_by_name(s1, "Textfeld 21")
+        if title_shape and title_shape.has_text_frame:
+            title_shape.text_frame.clear()
+            title_shape.text_frame.text = (st.session_state.projektart or "").strip()
 
-    add_textbox(s1, info_x + 0.24, info_y + 0.12, info_w - 0.34, 0.42, st.session_state.street_full, size=13.0, bold=True, color=TEXT)
-    add_textbox(s1, info_x + 0.24, info_y + 0.52, info_w - 0.34, 0.30, f"{st.session_state.district} - {st.session_state.city}", size=10.8, color=GREY)
-    add_textbox(s1, info_x + 0.24, info_y + 0.82, info_w - 0.34, 0.26, f"Stand: {stand_val}", size=10.2, color=GREY)
+        addr2 = (st.session_state.city or "").strip()
+        if (st.session_state.get("district") or "").strip():
+            addr2 = f"{addr2} - {st.session_state.district.strip()}"
+        addr_text = f"{(st.session_state.street_full or '').strip()}\n{addr2}".strip()
 
-    company_businesscard_overlay(
-        s1,
-        CONTENT_X + CONTENT_W - 3.20, 1.45,
-        3.20, 1.85,
-        build_company_lines_for_businesscard(managing_director),
-        show_title=False,
-    )
+        addr_shape = _shape_by_name(s1, "Textfeld 22")
+        if addr_shape and addr_shape.has_text_frame:
+            addr_shape.text_frame.clear()
+            addr_shape.text_frame.text = addr_text
 
-    # Slide 2 - Vorhabensbeschreibung / Eckdaten
+        # Firmen-Impressum (Textfeld 23) bleibt unverändert
+
+        # ---- Bild links ersetzen (Picture 24 ist der große Bildslot) ----
+        slot_shape = _shape_by_name(s1, "Picture 24")
+        if slot_shape is None:
+            # fallback: größtes Bild suchen
+            pics = [sh for sh in s1.shapes if sh.shape_type == MSO_SHAPE_TYPE.PICTURE]
+            if pics:
+                slot_shape = max(pics, key=lambda sh: int(sh.width) * int(sh.height))
+
+        if slot_shape is not None and deckbild is not None:
+            try:
+                # Slot-Geometrie
+                x = slot_shape.left
+                y = slot_shape.top
+                w = slot_shape.width
+                h = slot_shape.height
+
+                # Bild passend zuschneiden (cover)
+                ratio = (w / h) if h else 1.333
+                tw = 3200
+                th = int(round(tw / ratio)) if ratio else 2100
+                deck_buf2 = fit_image_cover(deckbild, tw, th)
+                if deck_buf2:
+                    deck_buf2.seek(0)
+
+                    # alten Platzhalter entfernen
+                    old_el = slot_shape._element
+                    spTree = s1.shapes._spTree
+                    old_idx = list(spTree).index(old_el)
+                    spTree.remove(old_el)
+
+                    new_pic = s1.shapes.add_picture(deck_buf2, x, y, width=w, height=h)
+                    # an alte Position setzen (damit Ausrufezeichen etc. sichtbar bleibt)
+                    spTree.remove(new_pic._element)
+                    spTree.insert(old_idx, new_pic._element)
+            except Exception:
+                pass
+    else:
+        # Fallback: altes Deckblatt (ohne Template)
+        s1 = prs.slides.add_slide(prs.slide_layouts[6])
+        header2(s1, st.session_state.projektart, f"{st.session_state.city}")
+
+        image_y = TOP_H
+        image_h = H - TOP_H
+        safe_add_image(s1, deck_buf, 0, image_y, W, image_h,
+                       placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+
+        info_w, info_h = 5.20, 1.18
+        info_x, info_y = CONTENT_X + 0.25, 5.90
+        addr_box = rect(s1, info_x, info_y, info_w, info_h, fill=TILE, line=LINEC, lw=1)
+        _set_shape_fill_transparency(addr_box, alpha=0.10)
+        rect(s1, info_x, info_y, 0.08, info_h, fill=ACC, line=ACC, lw=0)
+
+        add_textbox(s1, info_x + 0.24, info_y + 0.12, info_w - 0.34, 0.42, st.session_state.street_full, size=13.0, bold=True, color=TEXT)
+        add_textbox(s1, info_x + 0.24, info_y + 0.56, info_w - 0.34, 0.30, f"{st.session_state.city} - {st.session_state.district}".strip(" -"), size=11.0, color=GREY)
+
+# Slide 2 - Vorhabensbeschreibung / Eckdaten
     s2 = prs.slides.add_slide(prs.slide_layouts[6])
     header2(
         s2,
