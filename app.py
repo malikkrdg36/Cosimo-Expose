@@ -413,6 +413,14 @@ PALETTE = {
     "TEXT_DARK": TEXT_DARK,
 }
 
+# globale Alias-Farben (für ältere Helper, die diese Namen direkt nutzen)
+LINEC = PALETTE["LINE"]
+TILE = PALETTE["TILE"]
+SOFT = PALETTE["SOFT"]
+GREY = PALETTE["GREY"]
+TEXT = PALETTE["TEXT_DARK"]
+ACC = PALETTE["ACC"]
+
 # ============================================================
 # ASSETS
 # ============================================================
@@ -522,6 +530,13 @@ def build_logo_png() -> Optional[BytesIO]:
         if b:
             return b
     return None
+
+
+def mapbox_size_for_slot(slot_w_in: float, slot_h_in: float, dpi: int = 170) -> Tuple[str, int, int]:
+    """Berechnet eine sinnvolle Static-Map Größe für einen PPTX-Slot."""
+    w_px = max(256, int(round(slot_w_in * dpi)))
+    h_px = max(256, int(round(slot_h_in * dpi)))
+    return f"{w_px}x{h_px}", w_px, h_px
 
 def load_background_png() -> Optional[BytesIO]:
     p = os.path.join(ASSETS_DIR, "background.png")
@@ -2207,6 +2222,15 @@ def build_pptx() -> Tuple[BytesIO, str]:
     # Deckblatt-Bildpuffer (immer definiert)
     deck_buf: Optional[BytesIO] = None
 
+    rows_table, totals = build_table_rows_kurzeln()
+    sum_bgf = float(totals.get("sum_bgf") or 0.0)
+    sum_nf = float(totals.get("sum_nf") or 0.0)
+    total_month = float(totals.get("sum_nm_month") or 0.0)
+    total_year = float(totals.get("sum_nme") or 0.0)
+    footnote_free = (st.session_state.get("free_footnote") or "").strip()
+    all_visus = list(st.session_state.get("visu_imgs") or [])
+    managing_director = "Herr Dipl.-Ing. Oral Coskun"
+
     def _set_text_keep_format(shape, value: str):
         """Set text while keeping the existing formatting (font/color/shadow/etc.) of the template."""
         try:
@@ -2275,8 +2299,11 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     # Backwards-Compat: falls irgendwo noch header2() verwendet wird
     def header2(slide, title_txt: str, subtitle_txt: str = ""):
-        # nicht mehr verwendet – Slides werden über add_templated_slide erzeugt
-        pass
+        # kompatibel mit bestehendem Code: zeichnet Header in einen bestehenden Slide
+        rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
+        add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
+        if subtitle_txt:
+            add_textbox(slide, CONTENT_X, 0.98, 9.10, 9.80, 0.28, subtitle_txt, size=11.0, color=GREY)
 
     # Slide 1 - Deckblatt (aus Deckblatt.pptx)
     if os.path.exists(deck_tpl_path) and len(prs.slides) >= 1:
