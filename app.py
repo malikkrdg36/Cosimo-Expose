@@ -2120,6 +2120,54 @@ def build_company_about_text_extra(managing_director: str) -> str:
 # ============================================================
 # PPTX BUILD
 # ============================================================
+
+def kpi_row_1x4(slide, tiles, x0, y0, w, h):
+    """Render a KPI row with 4 tiles (label + big value) using the standard Cosimo tile style."""
+    try:
+        gapx = 0.20
+        cell_w = (w - gapx * 3) / 4
+        for i in range(4):
+            x = x0 + i * (cell_w + gapx)
+            rect(slide, x, y0, cell_w, h, fill=TILE, line=LINEC, lw=1)
+            rect(slide, x, y0, 0.08, h, fill=ACC, line=ACC, lw=0)
+
+            if tiles and i < len(tiles) and tiles[i]:
+                label, value = tiles[i]
+            else:
+                label, value = ("", "-")
+
+            add_textbox(
+                slide,
+                x + 0.18,
+                y0 + 0.14,
+                cell_w - 0.30,
+                0.30,
+                str(label),
+                size=10.6,
+                color=GREY,
+                bold=True,
+                align=PP_ALIGN.LEFT,
+                v_anchor=MSO_ANCHOR.MIDDLE,
+            )
+            add_3d_value(
+                slide,
+                x + 0.18,
+                y0 + 0.42,
+                cell_w - 0.30,
+                h - 0.55,
+                str(value),
+                size=24,
+                main=TEXT,
+                shadow=RGBColor(220, 220, 220),
+                dx=0.02,
+                dy=0.02,
+                bold=False,
+                align=PP_ALIGN.LEFT,
+            )
+    except Exception:
+        # Never fail the whole export because of KPI tile rendering.
+        pass
+
 def build_pptx() -> Tuple[BytesIO, str]:
     # --- Templates ---
     deck_tpl_path = os.path.join(ASSETS_DIR, "Deckblatt.pptx")
