@@ -2,6 +2,7 @@
 # COSIMO LOGIN GATE - SINGLE USER / PRODUCTIVE
 # ============================================================
 import os
+import glob
 import base64
 import streamlit as st
 import time
@@ -159,7 +160,6 @@ if not st.session_state.cosimo_logged_in:
 # ============================================================
 import re
 import math
-import traceback
 import requests
 from io import BytesIO
 from typing import List, Dict, Tuple, Optional
@@ -1252,40 +1252,10 @@ def _set_cell_border(cell, color="000000", width="3175"):
 
 def add_table(
     slide, x, y, w, h, rows: List[List[str]],
-    header_fill=RGBColor(66, 70, 74), header_text=RGBColor(255, 255, 255),
-    zebra_a=RGBColor(255, 255, 255), zebra_b=RGBColor(245, 246, 248),
-    text_color=RGBColor(22, 24, 26), border_hex="C4C8CC"
+    header_fill=TABLE_GREY, header_text=RGBColor(255, 255, 255),
+    zebra_a=RGBColor(255, 255, 255), zebra_b=RGBColor(248, 248, 248),
+    text_color=RGBColor(20, 20, 20), border_hex="000000"
 ):
-    def table_style(cell, row_idx: int, col_idx: int, is_total: bool):
-        tf = cell.text_frame
-        tf.clear()
-        tf.word_wrap = False
-        tf.margin_left = Pt(5)
-        tf.margin_right = Pt(5)
-        tf.margin_top = Pt(2)
-        tf.margin_bottom = Pt(2)
-        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-
-        p = tf.paragraphs[0]
-        p.alignment = PP_ALIGN.LEFT if col_idx == 0 else PP_ALIGN.RIGHT
-        run = p.add_run()
-        run.font.name = "Calibri"
-        run.font.size = Pt(8.5 if row_idx == 0 else 8.3)
-        run.font.bold = True if (row_idx == 0 or is_total) else False
-        run.font.color.rgb = header_text if row_idx == 0 else text_color
-
-        cell.fill.solid()
-        if row_idx == 0:
-            cell.fill.fore_color.rgb = header_fill
-            _set_cell_border(cell, color="8A8F96", width="1650")
-        elif is_total:
-            cell.fill.fore_color.rgb = RGBColor(236, 238, 241)
-            _set_cell_border(cell, color="A8AEB6", width="1900")
-        else:
-            cell.fill.fore_color.rgb = zebra_a if (row_idx % 2 == 0) else zebra_b
-            _set_cell_border(cell, color=border_hex, width="1270")
-        return run
-
     n_rows = len(rows)
     n_cols = max(len(r) for r in rows)
     tbl = slide.shapes.add_table(n_rows, n_cols, Inches(x), Inches(y), Inches(w), Inches(h)).table
@@ -1296,16 +1266,34 @@ def add_table(
         p = props[i] if i < len(props) else 1.0 / n_cols
         tbl.columns[i].width = Inches(w * p)
 
-    tbl.rows[0].height = Pt(20)
+    tbl.rows[0].height = Pt(18)
     for r in range(1, n_rows):
-        tbl.rows[r].height = Pt(17)
+        tbl.rows[r].height = Pt(16)
 
     for r in range(n_rows):
         for c in range(n_cols):
             cell = tbl.cell(r, c)
-            is_total = (rows[r][0] == "Summe") if r < len(rows) else False
-            run = table_style(cell, r, c, is_total=is_total)
+            tf = cell.text_frame
+            tf.clear()
+            tf.word_wrap = False
+            tf.margin_left = Pt(4)
+            tf.margin_right = Pt(4)
+            tf.margin_top = Pt(2)
+            tf.margin_bottom = Pt(2)
+            tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+
+            p = tf.paragraphs[0]
+            p.alignment = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT
+            run = p.add_run()
             run.text = str(rows[r][c]) if c < len(rows[r]) else ""
+            run.font.size = Pt(8.0 if r == 0 else 8.2)
+            is_total = (rows[r][0] == "Summe") if r < len(rows) else False
+            run.font.bold = True if (r == 0 or is_total) else False
+            run.font.color.rgb = header_text if r == 0 else text_color
+
+            cell.fill.solid()
+            cell.fill.fore_color.rgb = header_fill if r == 0 else (zebra_a if (r % 2 == 0) else zebra_b)
+            _set_cell_border(cell, color=border_hex, width="3175")
     return tbl
 
 # ============================================================
@@ -1915,9 +1903,11 @@ if st.session_state.step == 2:
     card_end()
 
 # ============================================================
-# Step 3 - Uploads + Titel-Auswahl
+# Step 3 - Bilderauswahl (über Nummern) + Titel-Auswahl
 # ============================================================
+
 def uniq_by_content(upload_list):
+    """Kompatibilität: lässt BytesIO/Uploads unverändert durch."""
     seen = set()
     out = []
     for u in upload_list or []:
@@ -1931,13 +1921,95 @@ def uniq_by_content(upload_list):
         out.append(u)
     return out
 
-def show_filenames(files, title: str):
-    files = [f for f in (files or []) if f]
-    if not files:
-        st.markdown(f"<div class='small-muted'>{title}: -</div>", unsafe_allow_html=True)
-        return
-    names = [getattr(f, "name", "Datei") for f in files]
-    st.markdown(f"<div class='small-muted'><b>{title}:</b> " + " - ".join([f"{n}" for n in names]) + "</div>", unsafe_allow_html=True)
+MEDIA_DIR = os.path.join(os.path.dirname(__file__), "media") if "__file__" in globals() else "media"
+
+def _glob_first(patterns):
+    for p in patterns:
+        hits = glob.glob(p)
+        if hits:
+            # stabile Reihenfolge
+            hits.sort()
+            return hits[0]
+    return None
+
+@st.cache_data(show_spinner=False)
+def load_media_image_by_number(num: int) -> Optional[BytesIO]:
+    """Lädt ein Bild aus /media anhand einer Nummer (z.B. 1.jpg, 001.png, 1_*.jpg)."""
+    if not num or num <= 0:
+        return None
+    exts = ["png", "jpg", "jpeg", "webp"]
+    patterns = []
+    for ext in exts:
+        patterns += [
+            os.path.join(MEDIA_DIR, f"{num}.{ext}"),
+            os.path.join(MEDIA_DIR, f"{num:03d}.{ext}"),
+            os.path.join(MEDIA_DIR, f"{num}_*.{ext}"),
+            os.path.join(MEDIA_DIR, f"{num:03d}_*.{ext}"),
+        ]
+    hit = _glob_first(patterns)
+    if not hit or not os.path.exists(hit):
+        return None
+    try:
+        with open(hit, "rb") as f:
+            data = f.read()
+        buf = BytesIO(data)
+        buf.seek(0)
+        # name/size Attribute für Anzeige/Kompatibilität
+        buf.name = os.path.basename(hit)  # type: ignore
+        buf.size = len(data)              # type: ignore
+        return buf
+    except Exception:
+        return None
+
+def parse_number_list(txt: str) -> List[int]:
+    """Erlaubt: '1,2,5-7' oder '1 2 3'."""
+    if not txt:
+        return []
+    s = txt.replace(";", ",").replace("\n", ",").replace(" ", ",")
+    parts = [p.strip() for p in s.split(",") if p.strip()]
+    out = []
+    for p in parts:
+        if "-" in p:
+            a, b = p.split("-", 1)
+            try:
+                a_i, b_i = int(a.strip()), int(b.strip())
+            except Exception:
+                continue
+            if a_i <= 0 or b_i <= 0:
+                continue
+            if a_i <= b_i:
+                out += list(range(a_i, b_i + 1))
+            else:
+                out += list(range(b_i, a_i + 1))
+        else:
+            try:
+                v = int(p)
+                if v > 0:
+                    out.append(v)
+            except Exception:
+                continue
+    # unique, preserve order
+    seen = set()
+    uniq = []
+    for n in out:
+        if n in seen:
+            continue
+        seen.add(n)
+        uniq.append(n)
+    return uniq
+
+def show_resolved(title: str, nums: List[int], bufs: List[Optional[BytesIO]]):
+    ok = []
+    miss = []
+    for n, b in zip(nums, bufs):
+        if b:
+            ok.append(f"{n}→{getattr(b, 'name', 'Datei')}")
+        else:
+            miss.append(str(n))
+    msg = f"<b>{title}:</b> " + (" - ".join(ok) if ok else "-")
+    if miss:
+        msg += f"<br><span style='color:#b00020'>Fehlt: {', '.join(miss)} (nicht in /media gefunden)</span>"
+    st.markdown(f"<div class='small-muted'>{msg}</div>", unsafe_allow_html=True)
 
 ss_init("deckbild", None)
 ss_init("visu_imgs", [])
@@ -1946,6 +2018,12 @@ ss_init("bauten_imgs", [])
 ss_init("floorplans", [])
 ss_init("gallery_title_choice", "Bilder aktueller Bautenstand")
 ss_init("bautenstand_text", "Aktueller Bautenstand")
+
+ss_init("deckbild_num", "")
+ss_init("visu_nums", "")
+ss_init("flurkarte_num", "")
+ss_init("bauten_nums", "")
+ss_init("floorplan_nums", "")
 
 TITLE_CHOICES = [
     "Bilder aktueller Bautenstand",
@@ -1957,54 +2035,63 @@ TITLE_CHOICES = [
 ]
 
 if st.session_state.step == 3:
-    card_start("Bilder & Medien", "Uploads werden nicht als Vorschau angezeigt - nur Dateinamen.")
+    card_start("Bilder & Medien", "Gib nur die Bild-Nummern ein. Die App lädt Dateien aus /media (z.B. 1.jpg, 002.png, 5_foo.jpg).")
 
     st.session_state.gallery_title_choice = st.selectbox(
         "Titel für diese Bildstrecke (Bautenstand/Objektbilder)",
         TITLE_CHOICES,
         index=TITLE_CHOICES.index(st.session_state.gallery_title_choice) if st.session_state.gallery_title_choice in TITLE_CHOICES else 0,
-     )
+    )
     st.session_state.bautenstand_text = st.text_input("Bautenstand (frei editierbar)", value=st.session_state.bautenstand_text)
     card_end()
 
-    card_start("Uploads", "Dateien für Expos und Visualisierungen.")
-    upA, upB = st.columns([1.05, 1.0], gap="large")
-    with upA:
-        deckbild = st.file_uploader("Deckblatt-Bild", ["png", "jpg", "jpeg"], key="deck")
-        visu_imgs = st.file_uploader(
-            "Visualisierungen (mehrere) - automatische Verteilung",
-            ["png", "jpg", "jpeg"],
-            accept_multiple_files=True,
-            key="visus",
-        )
-        flurkarte = st.file_uploader("Flurkarte (optional)", ["png", "jpg", "jpeg"], key="flur")
-
-        show_filenames([deckbild] if deckbild else [], "Deckblatt")
-        show_filenames(visu_imgs or [], "Visualisierungen")
-        show_filenames([flurkarte] if flurkarte else [], "Flurkarte")
-
-    with upB:
-        bauten_imgs = st.file_uploader(
-            "Bilder (Bautenstand/Objekt) - bis 8 pro Folie",
-            ["png", "jpg", "jpeg"],
-            accept_multiple_files=True,
-            key="bau",
-        )
-        floorplans = st.file_uploader(
-            "Grundrisse (mehrere) - pro Folie 1",
-            ["png", "jpg", "jpeg"],
-            accept_multiple_files=True,
-            key="fp",
-        )
-        show_filenames(bauten_imgs or [], "Bilderstrecke")
-        show_filenames(floorplans or [], "Grundrisse")
+    card_start("Bild-Nummern", "Beispiele: 1 oder 1,2,3 oder 5-12")
+    c1, c2 = st.columns([1.05, 1.0], gap="large")
+    with c1:
+        st.session_state.deckbild_num = st.text_input("Deckblatt-Bild Nr.", value=st.session_state.deckbild_num, placeholder="z.B. 1")
+        st.session_state.visu_nums = st.text_input("Visualisierungen Nr. (Komma/Bereich)", value=st.session_state.visu_nums, placeholder="z.B. 10-12, 20")
+        st.session_state.flurkarte_num = st.text_input("Flurkarte Nr. (optional)", value=st.session_state.flurkarte_num, placeholder="z.B. 30")
+    with c2:
+        st.session_state.bauten_nums = st.text_area("Bilderstrecke Nr. (bis 8 pro Folie)", value=st.session_state.bauten_nums, height=90, placeholder="z.B. 40-47")
+        st.session_state.floorplan_nums = st.text_area("Grundrisse Nr. (pro Folie 1)", value=st.session_state.floorplan_nums, height=90, placeholder="z.B. 60-63")
     card_end()
 
-    st.session_state.deckbild = deckbild
-    st.session_state.visu_imgs = visu_imgs or []
-    st.session_state.flurkarte = flurkarte
-    st.session_state.bauten_imgs = bauten_imgs or []
-    st.session_state.floorplans = floorplans or []
+    # Auflösen
+    deck_num_list = parse_number_list(st.session_state.deckbild_num)[:1]
+    deck_buf = load_media_image_by_number(deck_num_list[0]) if deck_num_list else None
+
+    visu_num_list = parse_number_list(st.session_state.visu_nums)
+    visu_bufs = [load_media_image_by_number(n) for n in visu_num_list]
+    visu_bufs = [b for b in visu_bufs if b]  # entferne None
+
+    flur_num_list = parse_number_list(st.session_state.flurkarte_num)[:1]
+    flur_buf = load_media_image_by_number(flur_num_list[0]) if flur_num_list else None
+
+    bauten_num_list = parse_number_list(st.session_state.bauten_nums)
+    bauten_bufs = [load_media_image_by_number(n) for n in bauten_num_list]
+    bauten_bufs = [b for b in bauten_bufs if b]
+
+    fp_num_list = parse_number_list(st.session_state.floorplan_nums)
+    fp_bufs = [load_media_image_by_number(n) for n in fp_num_list]
+    fp_bufs = [b for b in fp_bufs if b]
+
+    # Anzeige
+    show_resolved("Deckblatt", deck_num_list, [deck_buf] if deck_num_list else [])
+    show_resolved("Visualisierungen", visu_num_list, [load_media_image_by_number(n) for n in visu_num_list] if visu_num_list else [])
+    show_resolved("Flurkarte", flur_num_list, [flur_buf] if flur_num_list else [])
+    show_resolved("Bilderstrecke", bauten_num_list, [load_media_image_by_number(n) for n in bauten_num_list] if bauten_num_list else [])
+    show_resolved("Grundrisse", fp_num_list, [load_media_image_by_number(n) for n in fp_num_list] if fp_num_list else [])
+
+    # Session-State setzen (kompatibel zu Exportlogik)
+    st.session_state.deckbild = deck_buf
+    st.session_state.visu_imgs = visu_bufs
+    st.session_state.flurkarte = flur_buf
+    st.session_state.bauten_imgs = bauten_bufs
+    st.session_state.floorplans = fp_bufs
+
+    # Hinweis, wenn /media fehlt
+    if not os.path.isdir(MEDIA_DIR):
+        st.warning(f"Ordner /media nicht gefunden: {MEDIA_DIR}. Lege ihn neben app.py an und füge deine Bilder dort ab.")
 
 # ============================================================
 # PPTX BUILD - HELPERS
@@ -2029,11 +2116,6 @@ def fit_image_cover(uploaded_or_buf, target_w: int, target_h: int) -> Optional[B
         if hasattr(uploaded_or_buf, "seek"):
             uploaded_or_buf.seek(0)
         img = PILImage.open(uploaded_or_buf).convert("RGBA")
-        max_edge = 2200
-        if max(target_w, target_h) > max_edge:
-            scale = max_edge / float(max(target_w, target_h))
-            target_w = max(1, int(round(target_w * scale)))
-            target_h = max(1, int(round(target_h * scale)))
         crop_box = compute_crop(img.width, img.height, target_w, target_h)
         img = img.crop(crop_box).resize((target_w, target_h), resample=PILImage.LANCZOS)
         buf = BytesIO()
@@ -2173,44 +2255,16 @@ def build_pptx() -> Tuple[BytesIO, str]:
         else:
             set_bg(slide, BG)
 
-    def _send_to_back(shape):
-        try:
-            sp = shape._element
-            spTree = shape._parent._spTree
-            spTree.remove(sp)
-            spTree.insert(2, sp)
-        except Exception:
-            pass
-
-    def add_watermark_exclamation(slide):
-        wm = slide.shapes.add_textbox(Inches(W - 2.28), Inches(0.78), Inches(1.85), Inches(H - 1.45))
-        tf = wm.text_frame
-        tf.clear()
-        tf.margin_left = Pt(0)
-        tf.margin_right = Pt(0)
-        tf.margin_top = Pt(0)
-        tf.margin_bottom = Pt(0)
-        p = tf.paragraphs[0]
-        p.alignment = PP_ALIGN.CENTER
-        run = p.add_run()
-        run.text = "!"
-        run.font.bold = True
-        run.font.name = "Calibri"
-        run.font.size = Pt(228)
-        run.font.color.rgb = RGBColor(195, 198, 202)
-        _send_to_back(wm)
-
     def header2(slide, title_txt: str, subtitle_txt: str = ""):
+        """Template-Nr.2 Header: rotes Quadrat + Titel links (PDF-Design)."""
         add_background(slide)
-        add_watermark_exclamation(slide)
-        rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
-
-        add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
+        # rotes Quadrat (links oben)
+        rect(slide, CONTENT_X, 0.32, 0.22, 0.22, fill=ACC, line=ACC, lw=0)
+        add_textbox(slide, CONTENT_X + 0.30, 0.22, 10.20, 0.52, title_txt, size=22.0, bold=True, color=TEXT)
+        # dünne rote Linie unter dem Titel (wie in der Vorlage)
+        rect(slide, CONTENT_X + 0.30, 0.72, 2.20, 0.03, fill=ACC, line=ACC, lw=0)
         if subtitle_txt:
-            add_textbox(slide, CONTENT_X, 0.70, 9.10, 0.30, subtitle_txt, size=11.0, color=GREY)
-
-        add_logo(slide, logo_png, slide_w=W, x_override=W - RIGHT_MARGIN - 2.00, y_override=0.22, w_override=2.00, h_override=0.70)
-
+            add_textbox(slide, CONTENT_X + 0.30, 0.78, 10.20, 0.30, subtitle_txt, size=10.8, color=GREY)
     def mapbox_size_for_slot(slot_w_in: float, slot_h_in: float) -> Tuple[str, int, int]:
         max_dim = 1280
         ratio = slot_w_in / slot_h_in if slot_h_in else 1.0
@@ -2266,41 +2320,44 @@ def build_pptx() -> Tuple[BytesIO, str]:
     total_year = float(totals["sum_nme"] or 0.0)
     footnote_free = (st.session_state.get("free_footnote") or "").strip()
 
-    # Slide 1 - Deckblatt
+    # Slide 1 - Deckblatt (Template Nr. 2)
     s1 = prs.slides.add_slide(prs.slide_layouts[6])
+    # Hintergrund / Cover-Layout: großes Bild links + graues Panel rechts
     add_background(s1)
-    add_watermark_exclamation(s1)
+    left_w = 8.85
+    right_w = W - left_w
+    # Großes Titelbild links
+    safe_add_image(
+        s1, deck_buf, 0, 0, left_w, H,
+        placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY
+    )
+    # Rechtes Panel (dunkelgrau)
+    panel_grey = RGBColor(93, 93, 93)
+    rect(s1, left_w, 0, right_w, H * 0.67, fill=panel_grey, line=panel_grey, lw=0)
+    # Titel / Adresse im Panel
+    title_txt = str(st.session_state.get("projektart", ""))
+    if st.session_state.get("projektstatus"):
+        title_txt = f"{title_txt}\n({st.session_state.projektstatus})"
+    add_textbox(s1, left_w + 0.35, 1.25, right_w - 0.70, 1.20, title_txt, size=28.0, bold=True, color=RGBColor(255, 255, 255), align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.TOP)
+    add_textbox(s1, left_w + 0.35, 2.70, right_w - 0.70, 0.70, st.session_state.street_full, size=12.0, color=RGBColor(255, 255, 255))
+    add_textbox(s1, left_w + 0.35, 3.10, right_w - 0.70, 0.70, f"{st.session_state.plz} {st.session_state.city}", size=12.0, color=RGBColor(255, 255, 255))
 
-    cover_header_h = 2.02
-    rect(s1, 0.0, 0.0, W, cover_header_h, fill=RGBColor(66, 70, 74), line=RGBColor(66, 70, 74), lw=0)
-    rect(s1, 0.0, cover_header_h - 0.07, W, 0.07, fill=ACC, line=ACC, lw=0)
-
-    add_textbox(s1, CONTENT_X, 0.36, 9.20, 0.86, st.session_state.projektart, size=31.0, bold=True, color=RGBColor(255, 255, 255))
-    add_textbox(s1, CONTENT_X, 1.22, 9.20, 0.34, f"{st.session_state.city}", size=12.2, color=RGBColor(233, 235, 238))
-    add_textbox(s1, W - 1.33, 0.16, 1.00, 1.48, "!", size=125.0, bold=True, color=RGBColor(210, 26, 37), align=PP_ALIGN.CENTER)
-    add_logo(s1, logo_png, slide_w=W, x_override=W - RIGHT_MARGIN - 2.10, y_override=1.28, w_override=2.10, h_override=0.64)
-
-    image_y = cover_header_h
-    image_h = H - cover_header_h
-    safe_add_image(s1, deck_buf, 0, image_y, W, image_h,
-                   placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
-
-    info_w, info_h = 5.20, 1.18
-    info_x, info_y = CONTENT_X + 0.24, 5.95
-    addr_box = rect(s1, info_x, info_y, info_w, info_h, fill=TILE, line=LINEC, lw=1)
-    _set_shape_fill_transparency(addr_box, alpha=0.10)
-    rect(s1, info_x, info_y, 0.08, info_h, fill=ACC, line=ACC, lw=0)
-
-    add_textbox(s1, info_x + 0.24, info_y + 0.12, info_w - 0.34, 0.42, st.session_state.street_full, size=13.0, bold=True, color=TEXT)
-    add_textbox(s1, info_x + 0.24, info_y + 0.52, info_w - 0.34, 0.30, f"{st.session_state.district} - {st.session_state.city}", size=10.8, color=GREY)
-    add_textbox(s1, info_x + 0.24, info_y + 0.82, info_w - 0.34, 0.26, f"Stand: {stand_val}", size=10.2, color=GREY)
-
-    company_businesscard_overlay(
+    # Unteres Infofeld rechts (weiß, mit Logo & Kontaktdaten)
+    info_h = H - (H * 0.67)
+    info_y = H * 0.67
+    rect(s1, left_w, info_y, right_w, info_h, fill=RGBColor(255, 255, 255), line=RGBColor(255, 255, 255), lw=0)
+    # rote Akzentbalken links (wie Vorlage)
+    rect(s1, left_w, info_y, 0.20, info_h, fill=ACC, line=ACC, lw=0)
+    # Logo
+    add_logo(s1, logo_png, slide_w=W, x_override=left_w + 0.55, y_override=info_y + 0.28, w_override=2.40, h_override=0.78)
+    # Unternehmensdaten
+    lines = build_company_lines_for_businesscard(managing_director)
+    add_text_autofit(
         s1,
-        CONTENT_X + CONTENT_W - 3.20, 2.34,
-        3.20, 1.85,
-        build_company_lines_for_businesscard(managing_director),
-        show_title=False,
+        left_w + 0.55, info_y + 1.10,
+        right_w - 0.90, info_h - 1.20,
+        "\n".join(lines),
+        start_size=10.2, min_size=8.0, color=TEXT, align=PP_ALIGN.LEFT
     )
 
     # Slide 2 - Vorhabensbeschreibung / Eckdaten
@@ -2795,7 +2852,6 @@ if st.session_state.step == 4:
             except Exception as e:
                 prog.empty()
                 st.error(f"Erstellung fehlgeschlagen: {e}")
-                st.code(traceback.format_exc())
 
     with cR:
         st.markdown(
