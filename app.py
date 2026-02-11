@@ -7,6 +7,7 @@ import streamlit as st
 import time
 import uuid
 
+import copy
 LOGIN_USER = "cosimo"
 LOGIN_PASS = "cs"
 
@@ -172,7 +173,7 @@ from pptx import Presentation
 from pptx.util import Inches, Pt
 from pptx.dml.color import RGBColor
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
-from pptx.enum.shapes import MSO_SHAPE, MSO_SHAPE_TYPE
+from pptx.enum.shapes import MSO_SHAPE
 from pptx.oxml.xmlchemy import OxmlElement
 from pptx.oxml.ns import qn
 
@@ -2120,22 +2121,16 @@ def build_company_about_text_extra(managing_director: str) -> str:
 # PPTX BUILD
 # ============================================================
 def build_pptx() -> Tuple[BytesIO, str]:
-    # ------------------------------------------------------------
-    # PPTX Templates (in /assets)
-    #   - Deckblatt.pptx   -> Slide 1 (Cover)
-    #   - Hintergrund.pptx -> Background / header for all following slides
-    # ------------------------------------------------------------
-    deck_tpl = os.path.join(ASSETS_DIR, "Deckblatt.pptx")
-    bg_tpl = os.path.join(ASSETS_DIR, "Hintergrund.pptx")
-
-    if os.path.isfile(deck_tpl):
-        prs = Presentation(deck_tpl)
-    else:
-        prs = Presentation()
-    # enforce our working size
-    prs.slide_width = Inches(13.333)
-    prs.slide_height = Inches(7.5)
-    W, H = 13.333, 7.5
+        # --- Templates ---
+    deck_tpl_path = os.path.join(ASSETS_DIR, "Deckblatt.pptx")
+    bg_tpl_path   = os.path.join(ASSETS_DIR, "Hintergrund.pptx")
+    prs = Presentation(deck_tpl_path) if os.path.exists(deck_tpl_path) else Presentation()
+    # fallback size if template missing
+    if not os.path.exists(deck_tpl_path):
+        prs.slide_width = Inches(13.333)
+        prs.slide_height = Inches(7.5)
+    W = prs.slide_width / 914400
+    H = prs.slide_height / 914400
 
     BG = PALETTE["BG"]
     HEADBG = PALETTE["HEADER_BG"]
@@ -2147,207 +2142,131 @@ def build_pptx() -> Tuple[BytesIO, str]:
     TILE = PALETTE["TILE"]
 
     logo_png = build_logo_png()
-    background_png = load_background_png()
+    bg_prs = Presentation(bg_tpl_path) if os.path.exists(bg_tpl_path) else None
+    bg_slide_tpl = bg_prs.slides[0] if bg_prs and len(bg_prs.slides) else None
 
     nowb = datetime.now(ZoneInfo("Europe/Berlin"))
     stand_val = nowb.strftime("%d.%m.%Y")
 
-    # Header/Title area height derived from Hintergrund.pptx
-    TOP_H = 1.50
+    TOP_H = 1.05
 
-    # Einheitliche Ränder – links etwas größer, damit das graue '!' frei bleibt
-    M = 0.40
-    CONTENT_X = 1.15
-    RIGHT_MARGIN = 0.40
+    #  Einheitliche Ränder (links/rechts/oben/unten konsistent)
+    M = 0.35
+    CONTENT_X = M
+    RIGHT_MARGIN = M
     CONTENT_W = W - CONTENT_X - RIGHT_MARGIN
 
-    def _send_shape_to_back(slide, shape):
-        """Put a shape behind all other shapes (keeps template elements visible)."""
-        try:
-            spTree = slide.shapes._spTree
-            spTree.remove(shape._element)
-            spTree.insert(0, shape._element)
-        except Exception:
-            pass
-
-    def add_background(slide):
-        """Apply 'Hintergrund.pptx' look (title line, red accent + grey '!')."""
-        # Solid background
-        set_bg(slide, RGBColor(255, 255, 255))
-
-        # --- Header elements (measured from Hintergrund.pptx) ---
-        # Left red accent block
-        accent = rect(slide, 0.0, 0.56, 0.71, 0.57, fill=RGBColor(211, 47, 47), line=RGBColor(211, 47, 47), lw=0)
-        _send_shape_to_back(slide, accent)
-
-        # Red separator line (thin rectangle)
-        line = rect(slide, 0.92, 1.309, 11.58, 0.02, fill=RGBColor(211, 47, 47), line=RGBColor(211, 47, 47), lw=0)
-        _send_shape_to_back(slide, line)
-
-        # Grey exclamation mark (semi-transparent)
-        ex1 = rect(slide, 0.433, 4.145, 0.707, 2.307, fill=RGBColor(191, 191, 191), line=RGBColor(191, 191, 191), lw=0)
-        _set_shape_fill_transparency(ex1, alpha=0.75)  # opacity ~25%
-        _send_shape_to_back(slide, ex1)
-        ex2 = rect(slide, 0.433, 6.686, 0.707, 0.816, fill=RGBColor(191, 191, 191), line=RGBColor(191, 191, 191), lw=0)
-        _set_shape_fill_transparency(ex2, alpha=0.75)
-        _send_shape_to_back(slide, ex2)
-
-    def header2(slide, title_txt: str, subtitle_txt: str = ""):
-        add_background(slide)
-        # Title (position from Hintergrund.pptx)
-        t = add_textbox(slide, 0.84, 0.52, 5.14, 0.57, title_txt, size=28.0, bold=True, color=TEXT)
-        # prefer Segoe UI like in template
-        try:
-            for p in t.text_frame.paragraphs:
-                for r in p.runs:
-                    r.font.name = "Segoe UI"
-        except Exception:
-            pass
-        if subtitle_txt:
-            add_textbox(slide, 0.84, 1.06, 8.20, 0.30, subtitle_txt, size=12.0, color=GREY)
-
-        # Logo remains (top right)
-        add_logo(slide, logo_png, slide_w=W, x_override=W - RIGHT_MARGIN - 2.00, y_override=0.22, w_override=2.00, h_override=0.70)
-
-    def mapbox_size_for_slot(slot_w_in: float, slot_h_in: float) -> Tuple[str, int, int]:
-        max_dim = 1280
-        ratio = slot_w_in / slot_h_in if slot_h_in else 1.0
-        if ratio >= 1:
-            width = max_dim
-            height = int(round(max_dim / ratio))
-        else:
-            height = max_dim
-            width = int(round(max_dim * ratio))
-        width = max(320, min(max_dim, width))
-        height = max(320, min(max_dim, height))
-        return f"{width}x{height}", width, height
-
-    def kpi_row_1x4(slide, tiles: List[Tuple[str, str]], x0, y0, w, h):
-        gapx = 0.20
-        cell_w = (w - gapx * 3) / 4
-        for i in range(4):
-            x = x0 + i * (cell_w + gapx)
-            rect(slide, x, y0, cell_w, h, fill=TILE, line=LINEC, lw=1)
-            rect(slide, x, y0, 0.08, h, fill=ACC, line=ACC, lw=0)
-            label, value = tiles[i] if i < len(tiles) else ("", "-")
-            add_textbox(slide, x + 0.18, y0 + 0.14, cell_w - 0.30, 0.30, label, size=10.6, color=GREY, bold=True, align=PP_ALIGN.LEFT, v_anchor=MSO_ANCHOR.MIDDLE)
-            add_3d_value(slide, x + 0.18, y0 + 0.42, cell_w - 0.30, h - 0.55, value, size=24, main=TEXT, shadow=RGBColor(220, 220, 220), dx=0.02, dy=0.02, bold=False, align=PP_ALIGN.LEFT)
-
-    def company_businesscard_overlay(slide, x, y, w, h, lines: List[str], show_title: bool = True):
-        card = rect(slide, x, y, w, h, fill=TILE, line=LINEC, lw=1)
-        _set_shape_fill_transparency(card, alpha=0.12)
-        rect(slide, x, y, 0.08, h, fill=ACC, line=ACC, lw=0)
-
-        if show_title:
-            add_textbox(slide, x + 0.16, y + 0.14, w - 0.26, 0.28, "Unternehmen", size=11.0, bold=True, color=TEXT)
-            add_text_autofit(slide, x + 0.16, y + 0.44, w - 0.26, h - 0.56, "\n".join(lines), start_size=11.0, min_size=8.2, color=TEXT, align=PP_ALIGN.LEFT)
-        else:
-            add_text_autofit(slide, x + 0.16, y + 0.14, w - 0.26, h - 0.26, "\n".join(lines), start_size=11.0, min_size=8.2, color=TEXT, align=PP_ALIGN.LEFT)
-
-    deckbild = st.session_state.get("deckbild", None)
-    visu_imgs = st.session_state.get("visu_imgs", [])
-    flurkarte = st.session_state.get("flurkarte", None)
-    bauten_imgs = st.session_state.get("bauten_imgs", [])
-    floorplans = st.session_state.get("floorplans", [])
-
-    deck_buf = fit_image_cover(deckbild, 3200, 2100) if deckbild else None
-    visu_list_uploads = uniq_by_content([u for u in (visu_imgs or []) if u])
-    all_visus = visu_list_uploads[:]
-
-    managing_director = "Geschäftsführer: Dipl.-Ing. Oral Coskun"
-
-    #  Totals aus Step2
-    rows_table, totals = build_table_rows_kurzeln()
-    sum_bgf = float(totals["sum_bgf"] or 0.0)
-    sum_nf = float(totals["sum_nf"] or 0.0)
-    total_month = float(totals["sum_nm_month"] or 0.0)
-    total_year = float(totals["sum_nme"] or 0.0)
-    footnote_free = (st.session_state.get("free_footnote") or "").strip()
-
-        # Slide 1 - Deckblatt (aus Deckblatt.pptx)
-    if len(prs.slides) >= 1 and os.path.isfile(deck_tpl):
-        s1 = prs.slides[0]
-
-        # ---- Textfelder aus Deckblatt.pptx befüllen ----
-        def _shape_by_name(slide, nm: str):
-            for sh in slide.shapes:
-                if getattr(sh, 'name', '') == nm:
-                    return sh
-            return None
-
-        title_shape = _shape_by_name(s1, "Textfeld 21")
-        if title_shape and title_shape.has_text_frame:
-            title_shape.text_frame.clear()
-            title_shape.text_frame.text = (st.session_state.projektart or "").strip()
-
-        addr2 = (st.session_state.city or "").strip()
-        if (st.session_state.get("district") or "").strip():
-            addr2 = f"{addr2} - {st.session_state.district.strip()}"
-        addr_text = f"{(st.session_state.street_full or '').strip()}\n{addr2}".strip()
-
-        addr_shape = _shape_by_name(s1, "Textfeld 22")
-        if addr_shape and addr_shape.has_text_frame:
-            addr_shape.text_frame.clear()
-            addr_shape.text_frame.text = addr_text
-
-        # Firmen-Impressum (Textfeld 23) bleibt unverändert
-
-        # ---- Bild links ersetzen (Picture 24 ist der große Bildslot) ----
-        slot_shape = _shape_by_name(s1, "Picture 24")
-        if slot_shape is None:
-            # fallback: größtes Bild suchen
-            pics = [sh for sh in s1.shapes if sh.shape_type == MSO_SHAPE_TYPE.PICTURE]
-            if pics:
-                slot_shape = max(pics, key=lambda sh: int(sh.width) * int(sh.height))
-
-        if slot_shape is not None and deckbild is not None:
-            try:
-                # Slot-Geometrie
-                x = slot_shape.left
-                y = slot_shape.top
-                w = slot_shape.width
-                h = slot_shape.height
-
-                # Bild passend zuschneiden (cover)
-                ratio = (w / h) if h else 1.333
-                tw = 3200
-                th = int(round(tw / ratio)) if ratio else 2100
-                deck_buf2 = fit_image_cover(deckbild, tw, th)
-                if deck_buf2:
-                    deck_buf2.seek(0)
-
-                    # alten Platzhalter entfernen
-                    old_el = slot_shape._element
-                    spTree = s1.shapes._spTree
-                    old_idx = list(spTree).index(old_el)
-                    spTree.remove(old_el)
-
-                    new_pic = s1.shapes.add_picture(deck_buf2, x, y, width=w, height=h)
-                    # an alte Position setzen (damit Ausrufezeichen etc. sichtbar bleibt)
-                    spTree.remove(new_pic._element)
-                    spTree.insert(old_idx, new_pic._element)
-            except Exception:
-                pass
+def _set_text_keep_format(shape, value: str):
+    """Set text while keeping the existing formatting (font/color/shadow/etc.) of the template."""
+    try:
+        tf = shape.text_frame
+    except Exception:
+        return
+    if tf is None:
+        return
+    # ensure at least one paragraph/run
+    p = tf.paragraphs[0] if tf.paragraphs else tf.add_paragraph()
+    if p.runs:
+        p.runs[0].text = value
+        # clear remaining runs but keep formatting intact
+        for r in p.runs[1:]:
+            r.text = ""
     else:
-        # Fallback: altes Deckblatt (ohne Template)
-        s1 = prs.slides.add_slide(prs.slide_layouts[6])
-        header2(s1, st.session_state.projektart, f"{st.session_state.city}")
+        run = p.add_run()
+        run.text = value
+    # clear extra paragraphs
+    for p2 in tf.paragraphs[1:]:
+        for r in p2.runs:
+            r.text = ""
+        p2.text = ""
 
-        image_y = TOP_H
-        image_h = H - TOP_H
-        safe_add_image(s1, deck_buf, 0, image_y, W, image_h,
-                       placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+def _find_shape_by_name(slide, name: str):
+    for sh in slide.shapes:
+        if sh.name == name:
+            return sh
+    return None
 
-        info_w, info_h = 5.20, 1.18
-        info_x, info_y = CONTENT_X + 0.25, 5.90
-        addr_box = rect(s1, info_x, info_y, info_w, info_h, fill=TILE, line=LINEC, lw=1)
-        _set_shape_fill_transparency(addr_box, alpha=0.10)
-        rect(s1, info_x, info_y, 0.08, info_h, fill=ACC, line=ACC, lw=0)
+def _remove_shape(shape):
+    try:
+        shape.element.getparent().remove(shape.element)
+    except Exception:
+        pass
 
-        add_textbox(s1, info_x + 0.24, info_y + 0.12, info_w - 0.34, 0.42, st.session_state.street_full, size=13.0, bold=True, color=TEXT)
-        add_textbox(s1, info_x + 0.24, info_y + 0.56, info_w - 0.34, 0.30, f"{st.session_state.city} - {st.session_state.district}".strip(" -"), size=11.0, color=GREY)
+def _clone_shapes_from_template(dst_slide, src_slide):
+    """Copy all shapes from src_slide into dst_slide (keeps vector shapes + formatting)."""
+    if not src_slide:
+        return
+    for shp in src_slide.shapes:
+        el = shp.element
+        new_el = copy.deepcopy(el)
+        # insert before extLst to keep z-order stable
+        dst_slide.shapes._spTree.insert_element_before(new_el, 'p:extLst')
 
-# Slide 2 - Vorhabensbeschreibung / Eckdaten
+def add_templated_slide(title_txt: str, subtitle_txt: str = ""):
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    # Background/Header from Hintergrund.pptx
+    if bg_slide_tpl:
+        _clone_shapes_from_template(slide, bg_slide_tpl)
+        title_shape = _find_shape_by_name(slide, "Textfeld 1")
+        if title_shape:
+            _set_text_keep_format(title_shape, title_txt)
+    else:
+        # fallback: simple header if template missing
+        set_bg(slide, BG)
+        rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
+        add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
+
+    # optional subtitle (small, unobtrusive)
+    if subtitle_txt:
+        add_textbox(slide, CONTENT_X, 0.98, 9.10, 0.28, subtitle_txt, size=11.0, color=GREY)
+    return slide
+
+
+# Backwards-Compat: falls irgendwo noch header2() verwendet wird
+def header2(slide, title_txt: str, subtitle_txt: str = ""):
+    # nicht mehr verwendet – Slides werden über add_templated_slide erzeugt
+    pass
+
+# Slide 1 - Deckblatt (aus Deckblatt.pptx)
+if os.path.exists(deck_tpl_path) and len(prs.slides) >= 1:
+    s1 = prs.slides[0]
+    # Titel / Projektart
+    shp_title = _find_shape_by_name(s1, "Textfeld 21")
+    if shp_title:
+        _set_text_keep_format(shp_title, st.session_state.projektart)
+
+    # Adresse (Street + City-District)
+    shp_addr = _find_shape_by_name(s1, "Textfeld 22")
+    if shp_addr:
+        addr_line2 = f"{st.session_state.city} - {st.session_state.district}".strip(" -")
+        _set_text_keep_format(shp_addr, f"{st.session_state.street_full}\n{addr_line2}")
+
+    # Impressum (Textfeld 23) ABSOLUT NICHT anfassen
+
+    # Bild ersetzen (Picture 24)
+    try:
+        pic = _find_shape_by_name(s1, "Picture 24")
+        if pic:
+            left, top, width, height = pic.left, pic.top, pic.width, pic.height
+            _remove_shape(pic)
+            # cover crop in hoher Qualität
+            dpi = 220
+            target_w_px = max(1, int((width / 914400) * dpi))
+            target_h_px = max(1, int((height / 914400) * dpi))
+            deck_buf = fit_image_cover(st.session_state.deckbild, target_w_px, target_h_px)
+            if deck_buf:
+                deck_buf.seek(0)
+                s1.shapes.add_picture(deck_buf, left, top, width=width, height=height)
+    except Exception:
+        pass
+else:
+    # Fallback, falls Template nicht vorhanden (alte Logik, aber schlicht)
+    s1 = prs.slides.add_slide(prs.slide_layouts[6])
+    set_bg(s1, BG)
+    add_textbox(s1, 0.60, 0.35, 12.0, 0.6, st.session_state.projektart, size=26, bold=True, color=TEXT)
+    safe_add_image(s1, deck_buf, 0, TOP_H, W, H-TOP_H, placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
+
+    # Slide 2 - Vorhabensbeschreibung / Eckdaten
     s2 = prs.slides.add_slide(prs.slide_layouts[6])
     header2(
         s2,
@@ -2607,8 +2526,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     # Flurkarte
     if flurkarte:
-        s5 = prs.slides.add_slide(prs.slide_layouts[6])
-        header2(s5, "Aktuelle Flurkarte", f"{st.session_state.city} - {st.session_state.street_full}")
+        s5 = add_templated_slide("Aktuelle Flurkarte", f"{st.session_state.city} - {st.session_state.street_full}")
         rect(s5, CONTENT_X, 1.35, CONTENT_W, 5.90, fill=SOFT, line=LINEC, lw=1)
         pic = fit_image_contain(flurkarte, 3600, 2200)
         rect(s5, CONTENT_X + 0.10, 1.45, CONTENT_W - 0.20, 5.70, fill=TILE, line=LINEC, lw=1)
