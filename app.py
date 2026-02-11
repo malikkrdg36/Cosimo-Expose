@@ -2297,7 +2297,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     company_businesscard_overlay(
         s1,
-        CONTENT_X + CONTENT_W - 3.20, 2,34,
+        CONTENT_X + CONTENT_W - 3.20, 2.34,
         3.20, 1.85,
         build_company_lines_for_businesscard(managing_director),
         show_title=False,
