@@ -159,6 +159,7 @@ if not st.session_state.cosimo_logged_in:
 # ============================================================
 import re
 import math
+import traceback
 import requests
 from io import BytesIO
 from typing import List, Dict, Tuple, Optional
@@ -1251,10 +1252,40 @@ def _set_cell_border(cell, color="000000", width="3175"):
 
 def add_table(
     slide, x, y, w, h, rows: List[List[str]],
-    header_fill=TABLE_GREY, header_text=RGBColor(255, 255, 255),
-    zebra_a=RGBColor(255, 255, 255), zebra_b=RGBColor(248, 248, 248),
-    text_color=RGBColor(20, 20, 20), border_hex="000000"
+    header_fill=RGBColor(66, 70, 74), header_text=RGBColor(255, 255, 255),
+    zebra_a=RGBColor(255, 255, 255), zebra_b=RGBColor(245, 246, 248),
+    text_color=RGBColor(22, 24, 26), border_hex="C4C8CC"
 ):
+    def table_style(cell, row_idx: int, col_idx: int, is_total: bool):
+        tf = cell.text_frame
+        tf.clear()
+        tf.word_wrap = False
+        tf.margin_left = Pt(5)
+        tf.margin_right = Pt(5)
+        tf.margin_top = Pt(2)
+        tf.margin_bottom = Pt(2)
+        tf.vertical_anchor = MSO_ANCHOR.MIDDLE
+
+        p = tf.paragraphs[0]
+        p.alignment = PP_ALIGN.LEFT if col_idx == 0 else PP_ALIGN.RIGHT
+        run = p.add_run()
+        run.font.name = "Calibri"
+        run.font.size = Pt(8.5 if row_idx == 0 else 8.3)
+        run.font.bold = True if (row_idx == 0 or is_total) else False
+        run.font.color.rgb = header_text if row_idx == 0 else text_color
+
+        cell.fill.solid()
+        if row_idx == 0:
+            cell.fill.fore_color.rgb = header_fill
+            _set_cell_border(cell, color="8A8F96", width="1650")
+        elif is_total:
+            cell.fill.fore_color.rgb = RGBColor(236, 238, 241)
+            _set_cell_border(cell, color="A8AEB6", width="1900")
+        else:
+            cell.fill.fore_color.rgb = zebra_a if (row_idx % 2 == 0) else zebra_b
+            _set_cell_border(cell, color=border_hex, width="1270")
+        return run
+
     n_rows = len(rows)
     n_cols = max(len(r) for r in rows)
     tbl = slide.shapes.add_table(n_rows, n_cols, Inches(x), Inches(y), Inches(w), Inches(h)).table
@@ -1265,34 +1296,16 @@ def add_table(
         p = props[i] if i < len(props) else 1.0 / n_cols
         tbl.columns[i].width = Inches(w * p)
 
-    tbl.rows[0].height = Pt(18)
+    tbl.rows[0].height = Pt(20)
     for r in range(1, n_rows):
-        tbl.rows[r].height = Pt(16)
+        tbl.rows[r].height = Pt(17)
 
     for r in range(n_rows):
         for c in range(n_cols):
             cell = tbl.cell(r, c)
-            tf = cell.text_frame
-            tf.clear()
-            tf.word_wrap = False
-            tf.margin_left = Pt(4)
-            tf.margin_right = Pt(4)
-            tf.margin_top = Pt(2)
-            tf.margin_bottom = Pt(2)
-            tf.vertical_anchor = MSO_ANCHOR.MIDDLE
-
-            p = tf.paragraphs[0]
-            p.alignment = PP_ALIGN.LEFT if c == 0 else PP_ALIGN.RIGHT
-            run = p.add_run()
-            run.text = str(rows[r][c]) if c < len(rows[r]) else ""
-            run.font.size = Pt(8.0 if r == 0 else 8.2)
             is_total = (rows[r][0] == "Summe") if r < len(rows) else False
-            run.font.bold = True if (r == 0 or is_total) else False
-            run.font.color.rgb = header_text if r == 0 else text_color
-
-            cell.fill.solid()
-            cell.fill.fore_color.rgb = header_fill if r == 0 else (zebra_a if (r % 2 == 0) else zebra_b)
-            _set_cell_border(cell, color=border_hex, width="3175")
+            run = table_style(cell, r, c, is_total=is_total)
+            run.text = str(rows[r][c]) if c < len(rows[r]) else ""
     return tbl
 
 # ============================================================
@@ -2016,6 +2029,11 @@ def fit_image_cover(uploaded_or_buf, target_w: int, target_h: int) -> Optional[B
         if hasattr(uploaded_or_buf, "seek"):
             uploaded_or_buf.seek(0)
         img = PILImage.open(uploaded_or_buf).convert("RGBA")
+        max_edge = 2200
+        if max(target_w, target_h) > max_edge:
+            scale = max_edge / float(max(target_w, target_h))
+            target_w = max(1, int(round(target_w * scale)))
+            target_h = max(1, int(round(target_h * scale)))
         crop_box = compute_crop(img.width, img.height, target_w, target_h)
         img = img.crop(crop_box).resize((target_w, target_h), resample=PILImage.LANCZOS)
         buf = BytesIO()
@@ -2155,8 +2173,36 @@ def build_pptx() -> Tuple[BytesIO, str]:
         else:
             set_bg(slide, BG)
 
+    def _send_to_back(shape):
+        try:
+            sp = shape._element
+            spTree = shape._parent._spTree
+            spTree.remove(sp)
+            spTree.insert(2, sp)
+        except Exception:
+            pass
+
+    def add_watermark_exclamation(slide):
+        wm = slide.shapes.add_textbox(Inches(W - 2.28), Inches(0.78), Inches(1.85), Inches(H - 1.45))
+        tf = wm.text_frame
+        tf.clear()
+        tf.margin_left = Pt(0)
+        tf.margin_right = Pt(0)
+        tf.margin_top = Pt(0)
+        tf.margin_bottom = Pt(0)
+        p = tf.paragraphs[0]
+        p.alignment = PP_ALIGN.CENTER
+        run = p.add_run()
+        run.text = "!"
+        run.font.bold = True
+        run.font.name = "Calibri"
+        run.font.size = Pt(228)
+        run.font.color.rgb = RGBColor(195, 198, 202)
+        _send_to_back(wm)
+
     def header2(slide, title_txt: str, subtitle_txt: str = ""):
         add_background(slide)
+        add_watermark_exclamation(slide)
         rect(slide, 0, TOP_H - 0.06, W, 0.06, fill=ACC, line=ACC, lw=0)
 
         add_textbox(slide, CONTENT_X, 0.18, 9.10, 0.52, title_txt, size=21.0, bold=True, color=TEXT)
@@ -2222,15 +2268,25 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     # Slide 1 - Deckblatt
     s1 = prs.slides.add_slide(prs.slide_layouts[6])
-    header2(s1, st.session_state.projektart, f"{st.session_state.city}")
+    add_background(s1)
+    add_watermark_exclamation(s1)
 
-    image_y = TOP_H
-    image_h = H - TOP_H
+    cover_header_h = 2.02
+    rect(s1, 0.0, 0.0, W, cover_header_h, fill=RGBColor(66, 70, 74), line=RGBColor(66, 70, 74), lw=0)
+    rect(s1, 0.0, cover_header_h - 0.07, W, 0.07, fill=ACC, line=ACC, lw=0)
+
+    add_textbox(s1, CONTENT_X, 0.36, 9.20, 0.86, st.session_state.projektart, size=31.0, bold=True, color=RGBColor(255, 255, 255))
+    add_textbox(s1, CONTENT_X, 1.22, 9.20, 0.34, f"{st.session_state.city}", size=12.2, color=RGBColor(233, 235, 238))
+    add_textbox(s1, W - 1.33, 0.16, 1.00, 1.48, "!", size=125.0, bold=True, color=RGBColor(210, 26, 37), align=PP_ALIGN.CENTER)
+    add_logo(s1, logo_png, slide_w=W, x_override=W - RIGHT_MARGIN - 2.10, y_override=1.28, w_override=2.10, h_override=0.64)
+
+    image_y = cover_header_h
+    image_h = H - cover_header_h
     safe_add_image(s1, deck_buf, 0, image_y, W, image_h,
                    placeholder_text="Kein Bild vorhanden.", placeholder_color=GREY)
 
     info_w, info_h = 5.20, 1.18
-    info_x, info_y = CONTENT_X + 0.25, 5.90
+    info_x, info_y = CONTENT_X + 0.24, 5.95
     addr_box = rect(s1, info_x, info_y, info_w, info_h, fill=TILE, line=LINEC, lw=1)
     _set_shape_fill_transparency(addr_box, alpha=0.10)
     rect(s1, info_x, info_y, 0.08, info_h, fill=ACC, line=ACC, lw=0)
@@ -2241,7 +2297,7 @@ def build_pptx() -> Tuple[BytesIO, str]:
 
     company_businesscard_overlay(
         s1,
-        CONTENT_X + CONTENT_W - 3.20, 1.45,
+        CONTENT_X + CONTENT_W - 3.20, 2,34,
         3.20, 1.85,
         build_company_lines_for_businesscard(managing_director),
         show_title=False,
@@ -2739,6 +2795,7 @@ if st.session_state.step == 4:
             except Exception as e:
                 prog.empty()
                 st.error(f"Erstellung fehlgeschlagen: {e}")
+                st.code(traceback.format_exc())
 
     with cR:
         st.markdown(
