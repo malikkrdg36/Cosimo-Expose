@@ -18,7 +18,7 @@ TEMPLATE_PATH = os.getenv("PPTX_TEMPLATE_PATH", "template_nr2.pptx")
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "") or st.secrets.get("OPENAI_API_KEY", "")
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "") or st.secrets.get("GOOGLE_MAPS_API_KEY", "")
-MAPBOX_TOKEN = os.getenv("MAPBOX_TOKEN", "") or st.secrets.get("MAPBOX_TOKEN", "")
+MAPBOX_API_KEY = os.getenv("MAPBOX_API_KEY", "") or st.secrets.get("MAPBOX_API_KEY", "")
 
 OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
 
