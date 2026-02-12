@@ -2,6 +2,7 @@ import io
 import os
 import re
 import copy
+import math
 import requests
 import streamlit as st
 import pandas as pd
@@ -12,24 +13,22 @@ from pptx.enum.text import MSO_AUTO_SIZE, PP_ALIGN
 from pptx.dml.color import RGBColor
 
 
-# -------------------------
+# =========================
 # CONFIG
-# -------------------------
+# =========================
 TEMPLATE_PATH = os.getenv("PPTX_TEMPLATE_PATH", "template_nr2.pptx")
 
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "") or st.secrets.get("OPENAI_API_KEY", "")
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "") or st.secrets.get("GOOGLE_MAPS_API_KEY", "")
 
 def get_mapbox_key():
-    # wie in app-4.py: mehrere mögliche Namen
-    for k in ("MAPBOX_ACCESS_TOKEN", "MAPBOX_API_KEY", "MAPBOX_TOKEN"):
+    for k in ("MAPBOX_API_KEY", "MAPBOX_ACCESS_TOKEN", "MAPBOX_TOKEN"):
         v = os.getenv(k, "")
         if v:
             return v
-    # secrets fallback
     return (
-        st.secrets.get("MAPBOX_ACCESS_TOKEN", "")
-        or st.secrets.get("MAPBOX_API_KEY", "")
+        st.secrets.get("MAPBOX_API_KEY", "")
+        or st.secrets.get("MAPBOX_ACCESS_TOKEN", "")
         or st.secrets.get("MAPBOX_TOKEN", "")
         or ""
     )
@@ -41,11 +40,11 @@ OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
 MAPBOX_STYLE_MAP = "mapbox/streets-v12"
 MAPBOX_STYLE_SAT = "mapbox/satellite-streets-v12"
 
-st.set_page_config(page_title="Cosimo Exposé Studio – Stabil (Auto)", layout="wide")
+st.set_page_config(page_title="Cosimo Exposé Studio – Template exakt", layout="wide")
 
 
 # =========================
-# HELPERS: FORMAT
+# BASIC FORMAT HELPERS
 # =========================
 def one_line(s: str):
     return re.sub(r"\s+", " ", (s or "").strip())
@@ -86,9 +85,12 @@ def format_km_from_m(meters: float):
         return f"{int(round(meters))} m"
     return f"{km:.1f}".replace(".", ",") + " km"
 
+def clamp(n, a, b):
+    return max(a, min(b, n))
+
 
 # =========================
-# GOOGLE API
+# GOOGLE APIs
 # =========================
 def gmaps_get(url, params, timeout=25):
     r = requests.get(url, params=params, timeout=timeout)
@@ -186,14 +188,13 @@ def google_distance_matrix(origin_lat, origin_lng, dests_latlng, mode="driving")
 
 
 # =========================
-# MAPBOX STATIC
+# MAPBOX STATIC (robust)
 # =========================
 @st.cache_data(show_spinner=False)
-def mapbox_static(style: str, center_lat: float, center_lng: float, zoom: float, width=1400, height=900, markers=None):
+def mapbox_static(style: str, center_lat: float, center_lng: float, zoom: float, width=1200, height=800, markers=None):
     if not MAPBOX_API_KEY:
         raise RuntimeError("MAPBOX_API_KEY fehlt.")
 
-    # --- Mapbox limit: max 1280x1280 ---
     max_dim = 1280
     w, h = int(width), int(height)
     if w > max_dim or h > max_dim:
@@ -201,15 +202,11 @@ def mapbox_static(style: str, center_lat: float, center_lng: float, zoom: float,
         w = max(1, int(w * scale))
         h = max(1, int(h * scale))
 
-    def build_url(overlay: str, w_: int, h_: int):
-        return f"https://api.mapbox.com/styles/v1/{style}/static/{overlay}{center_lng},{center_lat},{zoom},0/{w_}x{h_}"
-
-    def build_overlay(markers_):
-        if not markers_:
+    def build_overlay(mks):
+        if not mks:
             return ""
         parts = []
-        for m in markers_:
-            # label must be ONE char [a-z0-9]
+        for m in mks:
             label = str(m.get("label", "1")).lower()[:1]
             if not re.match(r"^[a-z0-9]$", label):
                 label = "1"
@@ -218,32 +215,32 @@ def mapbox_static(style: str, center_lat: float, center_lng: float, zoom: float,
         return ",".join(parts) + "/"
 
     overlay = build_overlay(markers)
+    url = f"https://api.mapbox.com/styles/v1/{style}/static/{overlay}{center_lng},{center_lat},{zoom},0/{w}x{h}"
 
-    # 1) normal request
-    url = build_url(overlay, w, h)
     r = requests.get(url, params={"access_token": MAPBOX_API_KEY, "logo": "false", "attribution": "false"}, timeout=40)
     if r.status_code == 200 and r.content:
         return r.content
 
-    # 2) retry smaller (safe)
+    # Retry smaller
     w2, h2 = min(w, 1024), min(h, 1024)
-    url2 = build_url(overlay, w2, h2)
+    url2 = f"https://api.mapbox.com/styles/v1/{style}/static/{overlay}{center_lng},{center_lat},{zoom},0/{w2}x{h2}"
     r2 = requests.get(url2, params={"access_token": MAPBOX_API_KEY, "logo": "false", "attribution": "false"}, timeout=40)
     if r2.status_code == 200 and r2.content:
         return r2.content
 
-    # 3) retry without markers (sometimes overlay too heavy)
-    url3 = build_url("", w2, h2)
+    # Retry without markers
+    url3 = f"https://api.mapbox.com/styles/v1/{style}/static/{center_lng},{center_lat},{zoom},0/{w2}x{h2}"
     r3 = requests.get(url3, params={"access_token": MAPBOX_API_KEY, "logo": "false", "attribution": "false"}, timeout=40)
     if r3.status_code == 200 and r3.content:
         return r3.content
 
     raise RuntimeError(f"Mapbox Static Fehler (HTTP {r.status_code}).")
 
+
 # =========================
-# OPENAI (Texte immer KI)
+# OPENAI (length-matched)
 # =========================
-def openai_generate(system: str, user: str, max_chars: int):
+def openai_generate(system: str, user: str):
     if not OPENAI_API_KEY:
         return ""
     try:
@@ -252,20 +249,29 @@ def openai_generate(system: str, user: str, max_chars: int):
         resp = client.chat.completions.create(
             model=OPENAI_MODEL,
             messages=[{"role": "system", "content": system}, {"role": "user", "content": user}],
-            temperature=0.5,
+            temperature=0.55,
         )
-        txt = (resp.choices[0].message.content or "").strip()
-        if len(txt) > max_chars:
-            txt = txt[:max_chars].rsplit(" ", 1)[0].strip()
-        return txt
+        return (resp.choices[0].message.content or "").strip()
     except Exception as e:
         st.warning(f"OpenAI Fehler: {e}")
         return ""
 
 
 # =========================
-# PPTX HELPERS (Template: nur ersetzen)
+# PPTX HELPERS (preserve style)
 # =========================
+def find_shape(slide, name):
+    for sh in slide.shapes:
+        if sh.name == name:
+            return sh
+    raise ValueError(f"Shape '{name}' nicht gefunden.")
+
+def find_table(slide, name):
+    sh = find_shape(slide, name)
+    if sh.shape_type != MSO_SHAPE_TYPE.TABLE:
+        raise ValueError(f"Shape '{name}' ist keine Tabelle.")
+    return sh.table
+
 def _shape_xml_index(slide, shape):
     spTree = slide.shapes._spTree
     el = shape._element
@@ -300,48 +306,83 @@ def replace_picture_by_name(slide, shape_name, img_bytes):
     _remove_shape(target)
     _add_pic_keep_zorder(slide, img_bytes, left, top, width, height, insert_at=idx)
 
-def set_text_keep_style(shape, new_text):
+def get_text_length(shape):
     if not shape.has_text_frame:
-        raise ValueError(f"Shape '{shape.name}' hat kein Textfeld.")
+        return 0
+    return len((shape.text_frame.text or "").strip())
+
+def _first_run(shape):
     tf = shape.text_frame
-    base_font = None
-    if tf.paragraphs and tf.paragraphs[0].runs:
-        r0 = tf.paragraphs[0].runs[0]
-        base_font = {"name": r0.font.name, "size": r0.font.size, "bold": r0.font.bold, "italic": r0.font.italic}
+    for p in tf.paragraphs:
+        if p.runs:
+            return p, p.runs[0]
+    # create run if missing
+    p = tf.paragraphs[0]
+    r = p.add_run()
+    return p, r
 
-    tf.clear()
+def replace_text_preserve(shape, text: str):
+    """Replace text without nuking formatting: keep paragraph + run formatting."""
+    if not shape.has_text_frame:
+        return
+    tf = shape.text_frame
     tf.word_wrap = True
     tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-    p = tf.paragraphs[0]
-    run = p.add_run()
-    run.text = (new_text or "").strip()
-    if base_font:
-        run.font.name = base_font["name"]
-        run.font.size = base_font["size"]
-        run.font.bold = base_font["bold"]
-        run.font.italic = base_font["italic"]
 
-def find_shape(slide, name):
-    for sh in slide.shapes:
-        if sh.name == name:
-            return sh
-    raise ValueError(f"Shape '{name}' nicht gefunden.")
+    p0, r0 = _first_run(shape)
 
-def find_table(slide, name):
-    sh = find_shape(slide, name)
-    if sh.shape_type != MSO_SHAPE_TYPE.TABLE:
-        raise ValueError(f"Shape '{name}' ist keine Tabelle.")
-    return sh.table
+    # keep alignment from existing paragraph
+    align = p0.alignment
 
-def set_table_cell(table, r, c, text):
-    cell = table.cell(r, c)
+    # Clear all runs text (preserve rPr)
+    for p in tf.paragraphs:
+        for r in p.runs:
+            r.text = ""
+    # If there are multiple paragraphs, keep first and blank others
+    # Put new text into first run
+    p0.alignment = align
+    r0.text = (text or "").strip()
+
+def _first_run_cell(cell):
     tf = cell.text_frame
-    tf.clear()
+    for p in tf.paragraphs:
+        if p.runs:
+            return p, p.runs[0]
+    p = tf.paragraphs[0]
+    r = p.add_run()
+    return p, r
+
+def set_cell_text_preserve(cell, text: str):
+    """Preserve cell formatting (font size/color) and avoid overflow."""
+    tf = cell.text_frame
     tf.word_wrap = True
     tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-    p = tf.paragraphs[0]
-    run = p.add_run()
-    run.text = str(text).strip()
+
+    p0, r0 = _first_run_cell(cell)
+    align = p0.alignment
+
+    # capture font (size especially)
+    f = r0.font
+    base_size = f.size
+
+    # blank all texts
+    for p in tf.paragraphs:
+        for r in p.runs:
+            r.text = ""
+    p0.alignment = align
+    r0.text = str(text).strip()
+
+    # keep original size explicitly (important in tables!)
+    if base_size is not None:
+        r0.font.size = base_size
+
+    # tiny fallback: if extremely long, reduce size a bit
+    if base_size is not None:
+        s = str(text)
+        if len(s) > 28:
+            r0.font.size = int(base_size * 0.92)
+        if len(s) > 40:
+            r0.font.size = int(base_size * 0.85)
 
 def duplicate_slide(prs, slide):
     new_slide = prs.slides.add_slide(slide.slide_layout)
@@ -366,13 +407,9 @@ def move_last_slide_before_last(prs):
 
 
 # =========================
-# OVERLAY LABELS (Visualisierung / Umgebung)
+# LABEL OVERLAYS (requested)
 # =========================
 def add_label_overlay(slide, picture_shape_name: str, label_text: str):
-    """
-    Adds a small label box inside the picture area (top-left).
-    Does not move any existing shapes; adds an overlay shape.
-    """
     pic = None
     for sh in slide.shapes:
         if sh.name == picture_shape_name and sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
@@ -381,10 +418,9 @@ def add_label_overlay(slide, picture_shape_name: str, label_text: str):
     if pic is None:
         return
 
-    # label size relative but fixed; safe and consistent
     pad_x = int(pic.width * 0.03)
     pad_y = int(pic.height * 0.04)
-    box_w = int(pic.width * 0.42)
+    box_w = int(pic.width * 0.46)
     box_h = int(pic.height * 0.12)
 
     left = pic.left + pad_x
@@ -392,7 +428,8 @@ def add_label_overlay(slide, picture_shape_name: str, label_text: str):
 
     box = slide.shapes.add_shape(MSO_AUTO_SHAPE_TYPE.RECTANGLE, left, top, box_w, box_h)
     box.fill.solid()
-    box.fill.fore_color.rgb = RGBColor(0, 0, 0)
+    # dark grey (looks like CI better than pure black)
+    box.fill.fore_color.rgb = RGBColor(35, 35, 35)
     box.line.fill.background()
 
     tf = box.text_frame
@@ -403,16 +440,14 @@ def add_label_overlay(slide, picture_shape_name: str, label_text: str):
     p.alignment = PP_ALIGN.LEFT
     run = p.add_run()
     run.text = label_text
-    run.font.size = None  # let PPT fit
     run.font.bold = True
     run.font.color.rgb = RGBColor(255, 255, 255)
 
 
 # =========================
-# TABLE DEFAULTS (JETZT mit editierbarer oberster Zeile)
+# TABLE DEFAULTS
 # =========================
-def default_table6_with_header_row():
-    # 8 rows total: row0 = header row editable; rows1-7 data
+def default_table6():
     rows = [
         ["Gesch", "Einheit", "Mietfl.", "Mieter", "Mietbeginn", "Laufzeit", "NM/m²", "NM p.a."],
         ["EG", "GE 0.1", "1.222 m²", "Bosch AG", "01.03.2026", "10 Jahre", "19,40 € / m²", "284.482 €"],
@@ -423,33 +458,29 @@ def default_table6_with_header_row():
         ["1.OG", "GE 1.2", "1.342 m²", "Cosimo Group", "01.03.2026", "10 Jahre", "18,50 € / m²", "297.826 €"],
         ["2.OG", "GE 2.2", "930 m²", "Cosimo Group", "01.03.2026", "10 Jahre", "18,50 € / m2", "206.433 €"],
     ]
-    return pd.DataFrame(rows, columns=[f"C{i}" for i in range(1, 9)])
+    return pd.DataFrame(rows)
 
 def default_table5():
-    # 4 editable rows + 1 sum row reserved (row4)
     rows = [
         ["3.OG", "GE 3.2", "929 m²", "Cosimo Group", "01.03.2026", "10 Jahre", "18,50 € / m²", "206.300 €"],
         ["UG", "TG", "26 ST", "Bosch GmbH", "01.03.2026", "10 Jahre", "80,00 € / ST", "24.960 €"],
         ["UG", "TG", "24 ST", "Cosimo GmbH", "01.03.2026", "10 Jahre", "80,00 € / ST", "23.040 €"],
         ["", "", "", "", "", "", "", ""],
     ]
-    return pd.DataFrame(rows, columns=[f"C{i}" for i in range(1, 9)])
+    return pd.DataFrame(rows)
 
 def compute_table_stats(df6: pd.DataFrame, df5: pd.DataFrame):
-    # area column index = C3 (index 2), nm pa = C8 (index 7)
     all_nm_pa = 0.0
     all_area = 0.0
-
-    for df in (df6, df5):
+    # column indices: Mietfl. = 2, NM p.a. = 7
+    for df in (df6.iloc[1:], df5):  # in df6 row0 is header
         for v in df.iloc[:, 7].tolist():
             all_nm_pa += parse_euro_to_float(v)
         for v in df.iloc[:, 2].tolist():
             all_area += parse_area_to_float(v)
-
     avg_nm_m2 = 0.0
     if all_area > 0:
         avg_nm_m2 = all_nm_pa / all_area / 12.0
-
     return {"sum_nm_pa": all_nm_pa, "sum_area": all_area, "avg_nm_m2": avg_nm_m2}
 
 
@@ -478,9 +509,9 @@ def pick_nearest(origin_lat, origin_lng, pois, count, mode):
     return enriched[:count]
 
 def build_macro_targets(city: str, origin_lat: float, origin_lng: float):
-    center = google_places_textsearch(f"{city} Stadtmitte", 5) or google_places_textsearch(f"{city} Zentrum", 5)
-    hbf = google_places_textsearch(f"{city} Hauptbahnhof", 5) or google_places_nearby(origin_lat, origin_lng, "train_station", 40000, 8)
-    airport = google_places_textsearch(f"Flughafen {city}", 5) or google_places_nearby(origin_lat, origin_lng, "airport", 100000, 8)
+    center = google_places_textsearch(f"{city} Stadtmitte", 6) or google_places_textsearch(f"{city} Zentrum", 6)
+    hbf = google_places_textsearch(f"{city} Hauptbahnhof", 6) or google_places_nearby(origin_lat, origin_lng, "train_station", 40000, 10)
+    airport = google_places_textsearch(f"Flughafen {city}", 6) or google_places_nearby(origin_lat, origin_lng, "airport", 100000, 10)
 
     center_pick = pick_nearest(origin_lat, origin_lng, center, 1, mode="driving")
     hbf_pick = pick_nearest(origin_lat, origin_lng, hbf, 1, mode="driving")
@@ -493,10 +524,10 @@ def build_macro_targets(city: str, origin_lat: float, origin_lng: float):
 def build_micro_targets(origin_lat: float, origin_lng: float):
     opnv = []
     for t, rad, mx in [
-        ("transit_station", 5000, 10),
-        ("subway_station", 7000, 10),
-        ("bus_station", 4000, 10),
-        ("train_station", 7000, 10),
+        ("transit_station", 5000, 12),
+        ("subway_station", 7000, 12),
+        ("bus_station", 4000, 12),
+        ("train_station", 7000, 12),
     ]:
         opnv += google_places_nearby(origin_lat, origin_lng, t, rad, mx)
 
@@ -520,17 +551,10 @@ def macro_dist_text(city: str, macro_targets: dict):
     a = macro_targets.get("airport")
 
     lines = []
-    lines.append(
-        f"      {(c['name'] if c else (city + ' Mitte'))}\t\t\t{format_km_from_m(c.get('distance_m')) if c else ''}"
-    )
-    lines.append(
-        f"      {(h['name'] if h else (city + ' Hauptbahnhof'))}\t\t\t{format_km_from_m(h.get('distance_m')) if h else ''}"
-    )
-    lines.append(
-        f"      {(a['name'] if a else 'Flughafen')}\t\t\t{format_km_from_m(a.get('distance_m')) if a else ''}"
-    )
+    lines.append(f"      {(c['name'] if c else (city + ' Mitte'))}\t\t\t{format_km_from_m(c.get('distance_m')) if c else ''}")
+    lines.append(f"      {(h['name'] if h else (city + ' Hauptbahnhof'))}\t\t\t{format_km_from_m(h.get('distance_m')) if h else ''}")
+    lines.append(f"      {(a['name'] if a else 'Flughafen')}\t\t\t{format_km_from_m(a.get('distance_m')) if a else ''}")
     return "\n".join(lines)
-
 
 def micro_textblock(address_one_line: str, micro_targets: dict):
     lines = []
@@ -555,9 +579,9 @@ def micro_textblock(address_one_line: str, micro_targets: dict):
 
 
 # =========================
-# UI
+# UI (minimal input)
 # =========================
-st.title("Exposé – minimaler Input (alles andere automatisch)")
+st.title("Exposé – Template exakt (Farben/Fonts bleiben wie in PPT)")
 
 missing = []
 if not OPENAI_API_KEY:
@@ -566,66 +590,55 @@ if not GOOGLE_MAPS_API_KEY:
     missing.append("GOOGLE_MAPS_API_KEY")
 if not MAPBOX_API_KEY:
     missing.append("MAPBOX_API_KEY")
-
 if missing:
     st.error("Fehlende Keys: " + ", ".join(missing))
 
-col1, col2 = st.columns([1, 1])
-with col1:
+c1, c2 = st.columns([1, 1])
+with c1:
     obj_title = st.text_input("Titel", value="Bürogebäude (Neubau)")
     obj_address = st.text_area("Adresse", value="Am Borsigturm 74\n13507 Berlin Tegel", height=90)
-with col2:
+with c2:
     cover_img = st.file_uploader("Deckblatt-Bild (Seite 1 – Grafik 3)", type=["png", "jpg", "jpeg", "webp"])
 
 st.divider()
 
-# Seite 2
-st.subheader("Seite 2 – Bilder (Overlay: Visualisierung)")
-p2c1, p2c2 = st.columns(2)
-with p2c1:
+st.subheader("Seite 2 – Visualisierung (2 Bilder)")
+p2a, p2b = st.columns(2)
+with p2a:
     p2_img_1 = st.file_uploader("Bild links (Picture 2)", type=["png", "jpg", "jpeg", "webp"], key="p2l")
-with p2c2:
+with p2b:
     p2_img_2 = st.file_uploader("Bild rechts (Grafik 100)", type=["png", "jpg", "jpeg", "webp"], key="p2r")
 
-# Seite 3
-st.subheader("Seite 3 – Bild (Overlay: Visualisierung)")
+st.subheader("Seite 3 – Visualisierung (1 Bild)")
 p3_img = st.file_uploader("Bild (Grafik 7)", type=["png", "jpg", "jpeg", "webp"], key="p3")
 
-# Seite 5
-st.subheader("Seite 5 – Bilder (Overlay: Visualisierung / Umgebung)")
-p5c1, p5c2 = st.columns(2)
-with p5c1:
-    p5_img_1 = st.file_uploader("Bild links (Picture 4)", type=["png", "jpg", "jpeg", "webp"], key="p5l")
-with p5c2:
-    p5_img_2 = st.file_uploader("Bild rechts (Picture 10)", type=["png", "jpg", "jpeg", "webp"], key="p5r")
+st.subheader("Seite 5 – Visualisierung / Umgebung (2 Bilder)")
+p5a, p5b = st.columns(2)
+with p5a:
+    p5_img_1 = st.file_uploader("Links (Picture 4)", type=["png", "jpg", "jpeg", "webp"], key="p5l")
+with p5b:
+    p5_img_2 = st.file_uploader("Rechts (Picture 10)", type=["png", "jpg", "jpeg", "webp"], key="p5r")
 
-# Seite 8: 5 Bilder auf einmal
-st.subheader("Seite 8 – Umgebung (bis zu 5 Bilder auf einmal)")
-env_multi = st.file_uploader("5 Bilder auswählen", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True, key="env_multi")
+st.subheader("Seite 8 – 5 Bilder auf einmal (Umgebung)")
+env_multi = st.file_uploader("Bis zu 5 Bilder auswählen", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True, key="env_multi")
 
-# Seite 9: 2 Visualisierungen auf einmal
-st.subheader("Seite 9 – Visualisierungen (bis zu 2 Bilder auf einmal)")
-vis_multi = st.file_uploader("2 Visualisierungen auswählen", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True, key="vis_multi")
+st.subheader("Seite 9 – 2 Visualisierungen auf einmal")
+vis_multi = st.file_uploader("Bis zu 2 Visualisierungen auswählen", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True, key="vis_multi")
 
-# Grundrisse
-st.subheader("Grundrisse (Seiten dynamisch)")
+st.subheader("Grundrisse (dynamisch)")
 floor_imgs = st.file_uploader("Grundriss-Bilder (mehrfach)", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True)
 
 st.divider()
 
-# Tabellen
-st.subheader("Seite 3 – Tabellen (oberste Zeile editierbar + Live-Berechnung)")
+st.subheader("Tabellen (alles live berechnet, Header editierbar)")
 if "t6" not in st.session_state:
-    st.session_state["t6"] = default_table6_with_header_row()
+    st.session_state["t6"] = default_table6()
 if "t5" not in st.session_state:
     st.session_state["t5"] = default_table5()
 
-st.caption("Tabelle 6 (8 Zeilen, Zeile 1 ist Header und editierbar)")
 t6_edit = st.data_editor(st.session_state["t6"], use_container_width=True, num_rows="fixed")
-st.session_state["t6"] = t6_edit
-
-st.caption("Tabelle 5 (4 Zeilen editierbar + Summe wird unten automatisch gesetzt)")
 t5_edit = st.data_editor(st.session_state["t5"], use_container_width=True, num_rows="fixed")
+st.session_state["t6"] = t6_edit
 st.session_state["t5"] = t5_edit
 
 stats = compute_table_stats(t6_edit, t5_edit)
@@ -636,9 +649,27 @@ st.info(
 
 
 # =========================
-# AUTO BUILD (Texte + Entfernungen + Karten)
+# AUTO BUILD (texts length-matched to template)
 # =========================
-def build_all_auto(title: str, address: str, stats: dict):
+def generate_text_like_template_len(template_len: int, system: str, base_prompt: str):
+    target = clamp(int(template_len * 1.02), 600, 1700)  # fill a bit more than template sample
+    prompt = (
+        f"{base_prompt}\n\n"
+        f"Vorgabe: Schreibe ungefähr {target} Zeichen (±10%). "
+        f"Der Text soll das Feld gut füllen, aber nicht überlaufen. "
+        f"Keine Überschrift, keine Bulletpoints."
+    )
+    t1 = openai_generate(system, prompt)
+    if not t1:
+        return ""
+    # if too short, regenerate once
+    if len(t1) < int(target * 0.80):
+        prompt2 = prompt + "\n\nDer Text ist zu kurz. Schreibe spürbar länger, gleicher Stil, aber weiterhin feldtauglich."
+        t2 = openai_generate(system, prompt2)
+        return t2.strip() if t2 else t1.strip()
+    return t1.strip()
+
+def build_all_auto(prs_template: Presentation, title: str, address: str, stats: dict):
     addr = address.replace("\n", ", ")
     lat, lng, geo = google_geocode(addr)
     city = extract_city_from_geocode(geo) or ""
@@ -649,6 +680,30 @@ def build_all_auto(title: str, address: str, stats: dict):
     macro_dist = macro_dist_text(city or "Stadt", macro_targets)
     micro_dist = micro_textblock(one_line(address), micro_targets)
 
+    # Build maps sized to picture placeholders to keep quality/aspect
+    def map_for_placeholder(slide_idx, pic_name, style, zoom, markers):
+        slide = prs_template.slides[slide_idx]
+        pic = None
+        for sh in slide.shapes:
+            if sh.name == pic_name and sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                pic = sh
+                break
+        # fallback sizes
+        w, h = 1200, 800
+        if pic is not None:
+            # keep aspect, fit under 1280
+            aspect = pic.width / pic.height if pic.height else 1.5
+            long_side = 1200
+            if aspect >= 1:
+                w = long_side
+                h = int(long_side / aspect)
+            else:
+                h = long_side
+                w = int(long_side * aspect)
+            w = clamp(w, 400, 1280)
+            h = clamp(h, 300, 1280)
+        return mapbox_static(style, lat, lng, zoom=zoom, width=w, height=h, markers=markers)
+
     macro_markers = [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}]
     if macro_targets.get("center"):
         macro_markers.append({"lat": macro_targets["center"]["lat"], "lng": macro_targets["center"]["lng"], "label": "2", "color": "111111"})
@@ -657,31 +712,32 @@ def build_all_auto(title: str, address: str, stats: dict):
     if macro_targets.get("airport"):
         macro_markers.append({"lat": macro_targets["airport"]["lat"], "lng": macro_targets["airport"]["lng"], "label": "4", "color": "111111"})
 
-    macro_map = mapbox_static(MAPBOX_STYLE_MAP, lat, lng, zoom=10.5, width=1400, height=900, markers=macro_markers)
-    micro_map = mapbox_static(MAPBOX_STYLE_MAP, lat, lng, zoom=13.2, width=1400, height=900,
-                              markers=[{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
+    macro_map = map_for_placeholder(3, "Grafik 12", MAPBOX_STYLE_MAP, 10.5, macro_markers)
+    micro_map = map_for_placeholder(5, "Grafik 4", MAPBOX_STYLE_MAP, 13.2, [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
+    flur_img = map_for_placeholder(6, "Grafik 4", MAPBOX_STYLE_MAP, 17.0, [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
+    luft_img = map_for_placeholder(6, "Grafik 5", MAPBOX_STYLE_SAT, 17.0, [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
 
-    flur_img = mapbox_static(MAPBOX_STYLE_MAP, lat, lng, zoom=17.0, width=1200, height=900,
-                             markers=[{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
-    luft_img = mapbox_static(MAPBOX_STYLE_SAT, lat, lng, zoom=17.0, width=1200, height=900,
-                             markers=[{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
-
-    sys = "Du schreibst professionelle Exposé-Texte auf Deutsch. Präzise, bankfähig, keine Bulletpoints, keine Übertreibungen."
+    sys = "Du schreibst professionelle Exposé-Texte auf Deutsch, bankfähig, präzise, ohne Übertreibungen."
     facts = (
         f"Titel: {title}\n"
         f"Adresse: {one_line(address)}\n"
         f"Stadt: {city}\n"
         f"Gesamtmietfläche: {stats['sum_area']:.0f} m²\n"
         f"Jahresnettomiete: {format_euro(stats['sum_nm_pa'])}\n"
-        f"Ø Nettomiete (heuristisch): {stats['avg_nm_m2']:.2f} €/m²\n"
+        f"Ø Nettomiete: {stats['avg_nm_m2']:.2f} €/m² (heuristisch)\n"
     )
 
-    p2 = openai_generate(sys, "Erstelle eine Vorhabensbeschreibung (1–2 Absätze), die in ein Textfeld passt.\n\n" + facts, 1200)
-    p4 = openai_generate(sys, "Erstelle einen Makrolage-Text (1 Absatz), der in ein Textfeld passt.\n\n" + facts, 1400)
-    p5 = openai_generate(sys, "Erstelle einen Mikrolage-Text (1 Absatz), der in ein Textfeld passt.\n\n" + facts, 1400)
+    # Template lengths from actual template shapes
+    s2_tf_len = get_text_length(find_shape(prs_template.slides[1], "Textfeld 3"))
+    s4_tf_len = get_text_length(find_shape(prs_template.slides[3], "Textfeld 9"))
+    s5_tf_len = get_text_length(find_shape(prs_template.slides[4], "Textfeld 5"))
+
+    p2_text = generate_text_like_template_len(s2_tf_len, sys, "Erstelle eine Vorhabensbeschreibung (1–2 Absätze).\n\n" + facts)
+    p4_text = generate_text_like_template_len(s4_tf_len, sys, "Erstelle einen Makrolage-Text (1 Absatz).\n\n" + facts)
+    p5_text = generate_text_like_template_len(s5_tf_len, sys, "Erstelle einen Mikrolage-Text (1 Absatz).\n\n" + facts)
 
     return {
-        "p2_text": p2, "p4_text": p4, "p5_text": p5,
+        "p2_text": p2_text, "p4_text": p4_text, "p5_text": p5_text,
         "macro_dist": macro_dist, "micro_dist": micro_dist,
         "macro_map": macro_map, "micro_map": micro_map,
         "flur_img": flur_img, "luft_img": luft_img,
@@ -689,11 +745,15 @@ def build_all_auto(title: str, address: str, stats: dict):
 
 
 # =========================
-# PPTX EXPORT
+# EXPORT
 # =========================
 def build_pptx_bytes():
     prs = Presentation(TEMPLATE_PATH)
 
+    # auto content
+    auto = build_all_auto(prs, obj_title, obj_address, stats)
+
+    # slides
     s1 = prs.slides[0]
     s2 = prs.slides[1]
     s3 = prs.slides[2]
@@ -704,11 +764,9 @@ def build_pptx_bytes():
     s8 = prs.slides[7]
     s9 = prs.slides[8]
 
-    auto = build_all_auto(obj_title, obj_address, stats)
-
     # Slide 1
-    set_text_keep_style(find_shape(s1, "Textfeld 21"), obj_title)
-    set_text_keep_style(find_shape(s1, "Textfeld 22"), obj_address)
+    replace_text_preserve(find_shape(s1, "Textfeld 21"), obj_title)
+    replace_text_preserve(find_shape(s1, "Textfeld 22"), obj_address)
     if cover_img is not None:
         replace_picture_by_name(s1, "Grafik 3", cover_img.read())
 
@@ -718,8 +776,7 @@ def build_pptx_bytes():
     if p2_img_2 is not None:
         replace_picture_by_name(s2, "Grafik 100", p2_img_2.read())
     if auto["p2_text"]:
-        set_text_keep_style(find_shape(s2, "Textfeld 3"), auto["p2_text"])
-    # overlays
+        replace_text_preserve(find_shape(s2, "Textfeld 3"), auto["p2_text"])
     add_label_overlay(s2, "Picture 2", "Visualisierung")
     add_label_overlay(s2, "Grafik 100", "Visualisierung")
 
@@ -728,32 +785,33 @@ def build_pptx_bytes():
         replace_picture_by_name(s3, "Grafik 7", p3_img.read())
     add_label_overlay(s3, "Grafik 7", "Visualisierung")
 
-    # Write tables exactly (table 6 has 8 rows, 8 cols)
+    # Tables: preserve cell formatting
     t6 = find_table(s3, "Tabelle 6")
+    # Tabelle 6 has 8x8; we write all rows incl header row
     for r in range(min(len(t6_edit), len(t6.rows))):
         for c in range(min(8, len(t6.columns))):
-            set_table_cell(t6, r, c, t6_edit.iloc[r, c])
+            set_cell_text_preserve(t6.cell(r, c), t6_edit.iloc[r, c])
 
     t5 = find_table(s3, "Tabelle 5")
-    # write editable rows
-    for r in range(min(len(t5_edit), 4)):  # first 4 rows
+    # first 4 rows editable
+    for r in range(min(len(t5_edit), 4)):
         for c in range(min(8, len(t5.columns))):
-            set_table_cell(t5, r, c, t5_edit.iloc[r, c])
-    # sum row always at row 4
-    set_table_cell(t5, 4, 0, "Summe")
-    set_table_cell(t5, 4, 1, f"{stats['sum_area']:,.0f}".replace(",", ".") + " m²" if stats["sum_area"] else "")
-    set_table_cell(t5, 4, 6, f"{stats['avg_nm_m2']:.2f}".replace(".", ",") + " € / m²" if stats["avg_nm_m2"] else "")
-    set_table_cell(t5, 4, 7, format_euro(stats["sum_nm_pa"]) if stats["sum_nm_pa"] else "")
+            set_cell_text_preserve(t5.cell(r, c), t5_edit.iloc[r, c])
+    # sum row at row 4
+    set_cell_text_preserve(t5.cell(4, 0), "Summe")
+    set_cell_text_preserve(t5.cell(4, 1), f"{stats['sum_area']:,.0f}".replace(",", ".") + " m²" if stats["sum_area"] else "")
+    set_cell_text_preserve(t5.cell(4, 6), f"{stats['avg_nm_m2']:.2f}".replace(".", ",") + " € / m²" if stats["avg_nm_m2"] else "")
+    set_cell_text_preserve(t5.cell(4, 7), format_euro(stats["sum_nm_pa"]) if stats["sum_nm_pa"] else "")
 
     # Slide 4
     if auto["p4_text"]:
-        set_text_keep_style(find_shape(s4, "Textfeld 9"), auto["p4_text"])
-    set_text_keep_style(find_shape(s4, "Textfeld 18"), auto["macro_dist"])
+        replace_text_preserve(find_shape(s4, "Textfeld 9"), auto["p4_text"])
+    replace_text_preserve(find_shape(s4, "Textfeld 18"), auto["macro_dist"])
     replace_picture_by_name(s4, "Grafik 12", auto["macro_map"])
 
     # Slide 5
     if auto["p5_text"]:
-        set_text_keep_style(find_shape(s5, "Textfeld 5"), auto["p5_text"])
+        replace_text_preserve(find_shape(s5, "Textfeld 5"), auto["p5_text"])
     if p5_img_1 is not None:
         replace_picture_by_name(s5, "Picture 4", p5_img_1.read())
     if p5_img_2 is not None:
@@ -762,29 +820,30 @@ def build_pptx_bytes():
     add_label_overlay(s5, "Picture 10", "Umgebung")
 
     # Slide 6
-    set_text_keep_style(find_shape(s6, "Textfeld 6"), auto["micro_dist"])
+    replace_text_preserve(find_shape(s6, "Textfeld 6"), auto["micro_dist"])
     replace_picture_by_name(s6, "Grafik 4", auto["micro_map"])
 
     # Slide 7
     replace_picture_by_name(s7, "Grafik 4", auto["flur_img"])
     replace_picture_by_name(s7, "Grafik 5", auto["luft_img"])
 
-    # Slide 8: map up to 5 images
+    # Slide 8 (5 images in one upload)
     env_slots = ["Grafik 9", "Grafik 10", "Grafik 11", "Grafik 17", "Grafik 8"]
     env_files = env_multi or []
     for i, slot in enumerate(env_slots):
         if i < len(env_files):
             replace_picture_by_name(s8, slot, env_files[i].read())
 
-    # Slide 9: map up to 2 images
+    # Slide 9 (2 images in one upload)
     vis_slots = ["Grafik 12", "Grafik 11"]
     vis_files = vis_multi or []
     for i, slot in enumerate(vis_slots):
         if i < len(vis_files):
             replace_picture_by_name(s9, slot, vis_files[i].read())
 
-    # Floor slides dynamic (slides 10-13 in template)
+    # Floor slides dynamic: template has slides 10-13 at indices 9..12, last slide index 13 stays
     base_floor = prs.slides[9]
+    # remove original 10-13
     for idx in [12, 11, 10, 9]:
         remove_slide_by_index(prs, idx)
 
@@ -793,13 +852,13 @@ def build_pptx_bytes():
             ns = duplicate_slide(prs, base_floor)
             move_last_slide_before_last(prs)
 
-            # try set title if exists
+            # set title if found (keep style)
             for sh in ns.shapes:
-                if sh.has_text_frame and "Grundriss" in (sh.text or ""):
-                    set_text_keep_style(sh, f"Grundriss – {i+1}")
+                if sh.has_text_frame and "Grundriss" in (sh.text_frame.text or ""):
+                    replace_text_preserve(sh, f"Grundriss – {i+1}")
                     break
 
-            # replace first picture found
+            # replace first picture found on slide
             pic_name = None
             for sh in ns.shapes:
                 if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
