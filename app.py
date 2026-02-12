@@ -192,21 +192,53 @@ def google_distance_matrix(origin_lat, origin_lng, dests_latlng, mode="driving")
 def mapbox_static(style: str, center_lat: float, center_lng: float, zoom: float, width=1400, height=900, markers=None):
     if not MAPBOX_API_KEY:
         raise RuntimeError("MAPBOX_API_KEY fehlt.")
-    overlay = ""
-    if markers:
+
+    # --- Mapbox limit: max 1280x1280 ---
+    max_dim = 1280
+    w, h = int(width), int(height)
+    if w > max_dim or h > max_dim:
+        scale = min(max_dim / w, max_dim / h)
+        w = max(1, int(w * scale))
+        h = max(1, int(h * scale))
+
+    def build_url(overlay: str, w_: int, h_: int):
+        return f"https://api.mapbox.com/styles/v1/{style}/static/{overlay}{center_lng},{center_lat},{zoom},0/{w_}x{h_}"
+
+    def build_overlay(markers_):
+        if not markers_:
+            return ""
         parts = []
-        for m in markers:
-            label = (m.get("label") or "1").lower()[:1]
+        for m in markers_:
+            # label must be ONE char [a-z0-9]
+            label = str(m.get("label", "1")).lower()[:1]
+            if not re.match(r"^[a-z0-9]$", label):
+                label = "1"
             color = (m.get("color") or "e00518").replace("#", "")
             parts.append(f"pin-s-{label}+{color}({m['lng']},{m['lat']})")
-        overlay = ",".join(parts) + "/"
+        return ",".join(parts) + "/"
 
-    url = f"https://api.mapbox.com/styles/v1/{style}/static/{overlay}{center_lng},{center_lat},{zoom},0/{width}x{height}"
+    overlay = build_overlay(markers)
+
+    # 1) normal request
+    url = build_url(overlay, w, h)
     r = requests.get(url, params={"access_token": MAPBOX_API_KEY, "logo": "false", "attribution": "false"}, timeout=40)
-    if r.status_code != 200 or not r.content:
-        raise RuntimeError(f"Mapbox Static Fehler (HTTP {r.status_code}).")
-    return r.content
+    if r.status_code == 200 and r.content:
+        return r.content
 
+    # 2) retry smaller (safe)
+    w2, h2 = min(w, 1024), min(h, 1024)
+    url2 = build_url(overlay, w2, h2)
+    r2 = requests.get(url2, params={"access_token": MAPBOX_API_KEY, "logo": "false", "attribution": "false"}, timeout=40)
+    if r2.status_code == 200 and r2.content:
+        return r2.content
+
+    # 3) retry without markers (sometimes overlay too heavy)
+    url3 = build_url("", w2, h2)
+    r3 = requests.get(url3, params={"access_token": MAPBOX_API_KEY, "logo": "false", "attribution": "false"}, timeout=40)
+    if r3.status_code == 200 and r3.content:
+        return r3.content
+
+    raise RuntimeError(f"Mapbox Static Fehler (HTTP {r.status_code}).")
 
 # =========================
 # OPENAI (Texte immer KI)
