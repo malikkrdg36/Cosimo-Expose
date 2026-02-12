@@ -486,11 +486,19 @@ def macro_dist_text(city: str, macro_targets: dict):
     c = macro_targets.get("center")
     h = macro_targets.get("hbf")
     a = macro_targets.get("airport")
+
     lines = []
-    lines.append(f"      {(c['name'] if c else (city+' Mitte'))}\t\t\t{format_km_from_m(c.get('distance_m')) if c else ''}")
-    lines.append(f"      {(h['name'] if h else (city+' Hauptbahnhof'))}\t\t\t{format_km_from_m(h.get('distance_m')) if h else ''}")
-    lines.append(f"      {(a['name'] if a else 'Flughafen'}\t\t\t{format_km_from_m(a.get('distance_m')) if a else ''}")
+    lines.append(
+        f"      {(c['name'] if c else (city + ' Mitte'))}\t\t\t{format_km_from_m(c.get('distance_m')) if c else ''}"
+    )
+    lines.append(
+        f"      {(h['name'] if h else (city + ' Hauptbahnhof'))}\t\t\t{format_km_from_m(h.get('distance_m')) if h else ''}"
+    )
+    lines.append(
+        f"      {(a['name'] if a else 'Flughafen')}\t\t\t{format_km_from_m(a.get('distance_m')) if a else ''}"
+    )
     return "\n".join(lines)
+
 
 def micro_textblock(address_one_line: str, micro_targets: dict):
     lines = []
