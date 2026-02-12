@@ -87,6 +87,49 @@ def format_km_from_m(meters: float):
 
 def clamp(n, a, b):
     return max(a, min(b, n))
+# =========================
+# FONT / TEXT NORMALIZATION (Calibri everywhere)
+# =========================
+def _iter_shape_tree(shape):
+    # yield shape and nested shapes (groups)
+    yield shape
+    if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+        for s in shape.shapes:
+            yield from _iter_shape_tree(s)
+
+def apply_font_to_shape(shape, font_name: str = "Calibri", *, bold=None):
+    # Text frames
+    if getattr(shape, "has_text_frame", False):
+        tf = shape.text_frame
+        for p in tf.paragraphs:
+            for r in p.runs:
+                if font_name:
+                    r.font.name = font_name
+                if bold is not None:
+                    r.font.bold = bool(bold)
+
+    # Tables
+    if getattr(shape, "has_table", False):
+        tbl = shape.table
+        for row in tbl.rows:
+            for cell in row.cells:
+                for p in cell.text_frame.paragraphs:
+                    for r in p.runs:
+                        if font_name:
+                            r.font.name = font_name
+                        if bold is not None:
+                            r.font.bold = bool(bold)
+
+def apply_calibri_everywhere(prs: Presentation):
+    for slide in prs.slides:
+        for sh in slide.shapes:
+            for s in _iter_shape_tree(sh):
+                apply_font_to_shape(s, "Calibri")
+
+def force_shape_bold(shape, is_bold: bool):
+    apply_font_to_shape(shape, font_name="Calibri", bold=is_bold)
+
+
 
 
 # =========================
@@ -235,6 +278,17 @@ def mapbox_static(style: str, center_lat: float, center_lng: float, zoom: float,
         return r3.content
 
     raise RuntimeError(f"Mapbox Static Fehler (HTTP {r.status_code}).")
+
+@st.cache_data(show_spinner=False)
+def mapbox_static_cached(style: str, center_lat: float, center_lng: float, zoom: float, width: int, height: int, markers_json: str):
+    markers = None
+    if markers_json:
+        try:
+            import json as _json
+            markers = _json.loads(markers_json)
+        except Exception:
+            markers = None
+    return mapbox_static(style, center_lat, center_lng, zoom=zoom, width=width, height=height, markers=markers)
 
 
 # =========================
@@ -550,32 +604,43 @@ def macro_dist_text(city: str, macro_targets: dict):
     h = macro_targets.get("hbf")
     a = macro_targets.get("airport")
 
-    lines = []
-    lines.append(f"      {(c['name'] if c else (city + ' Mitte'))}\t\t\t{format_km_from_m(c.get('distance_m')) if c else ''}")
-    lines.append(f"      {(h['name'] if h else (city + ' Hauptbahnhof'))}\t\t\t{format_km_from_m(h.get('distance_m')) if h else ''}")
-    lines.append(f"      {(a['name'] if a else 'Flughafen')}\t\t\t{format_km_from_m(a.get('distance_m')) if a else ''}")
-    return "\n".join(lines)
+    # IMPORTANT: 3. Standort = nächster Flughafen
+    center_name = (c.get("name") if c else (city + " Mitte"))
+    hbf_name = (h.get("name") if h else (city + " Hauptbahnhof"))
+    if a and a.get("name"):
+        airport_name = f"Nächster Flughafen ({a.get('name')})"
+    else:
+        airport_name = "Nächster Flughafen"
 
+    lines = []
+    # Use a single tab -> relies on tab stops from the PPTX template
+    lines.append(f"{center_name}\t{format_km_from_m(c.get('distance_m')) if c else ''}")
+    lines.append(f"{hbf_name}\t{format_km_from_m(h.get('distance_m')) if h else ''}")
+    lines.append(f"{airport_name}\t{format_km_from_m(a.get('distance_m')) if a else ''}")
+    return "\n".join(lines)
 def micro_textblock(address_one_line: str, micro_targets: dict):
+    # Layout requirement: everything under each other; distance aligned to the right.
+    # We output name + \t + distance and rely on the tab stops that are already defined in the PPTX template.
     lines = []
     lines.append(f"1   Projektstandort / {address_one_line}")
     lines.append("")
-    lines.append("2 ÖPNV\t\t\t\tEntfernung")
+    lines.append("2 ÖPNV\tEntfernung")
     for p in micro_targets.get("opnv", []):
-        lines.append(f"    {one_line(p.get('name'))}\t\t\t{format_km_from_m(p.get('distance_m'))}")
+        lines.append(f"{one_line(p.get('name'))}\t{format_km_from_m(p.get('distance_m'))}")
     lines.append("")
-    lines.append("   Nahversorgung")
+    lines.append("Nahversorgung\tEntfernung")
     for p in micro_targets.get("nah", []):
-        lines.append(f"    {one_line(p.get('name'))}\t\t\t{format_km_from_m(p.get('distance_m'))}")
+        lines.append(f"{one_line(p.get('name'))}\t{format_km_from_m(p.get('distance_m'))}")
     lines.append("")
-    lines.append("3 Universitäten (Uni) und Hochschule (HS)")
+    lines.append("3 Universitäten (Uni) und Hochschule (HS)\tEntfernung")
     for p in micro_targets.get("uni", []):
-        lines.append(f"    {one_line(p.get('name'))}\t\t\t{format_km_from_m(p.get('distance_m'))}")
+        lines.append(f"{one_line(p.get('name'))}\t{format_km_from_m(p.get('distance_m'))}")
     lines.append("")
-    lines.append("4 Highlights")
+    lines.append("4 Highlights\tEntfernung")
     for p in micro_targets.get("hi", []):
-        lines.append(f"    {one_line(p.get('name'))}\t\t\t{format_km_from_m(p.get('distance_m'))}")
+        lines.append(f"{one_line(p.get('name'))}\t{format_km_from_m(p.get('distance_m'))}")
     return "\n".join(lines)
+
 
 
 # =========================
@@ -599,6 +664,33 @@ with c1:
     obj_address = st.text_area("Adresse", value="Am Borsigturm 74\n13507 Berlin Tegel", height=90)
 with c2:
     cover_img = st.file_uploader("Deckblatt-Bild (Seite 1 – Grafik 3)", type=["png", "jpg", "jpeg", "webp"])
+
+st.subheader("Mapbox Luftbilder – Zoom & Vorschau (Localhost)")
+with st.expander("Vorschau anzeigen und Zoom einstellen (wird auch im Export genutzt)", expanded=True):
+    z1, z2 = st.columns(2)
+    with z1:
+        zoom_macro = st.slider("Zoom Makrolage-Karte (Seite 4)", min_value=8.0, max_value=14.0, value=10.5, step=0.1)
+        zoom_micro = st.slider("Zoom Mikrolage-Karte (Seite 6)", min_value=11.0, max_value=18.0, value=13.2, step=0.1)
+    with z2:
+        zoom_flur = st.slider("Zoom Flurkarte (Seite 7 links)", min_value=14.0, max_value=20.0, value=17.0, step=0.1)
+        zoom_luft = st.slider("Zoom Luftbild / Satellit (Seite 7 rechts)", min_value=14.0, max_value=20.0, value=17.0, step=0.1)
+
+    show_preview = st.checkbox("Vorschau-Bilder anzeigen", value=True)
+    if show_preview and obj_address.strip():
+        try:
+            _addr = obj_address.replace("\n", ", ")
+            _lat, _lng, _geo = google_geocode(_addr)
+            mk = [{"lat": _lat, "lng": _lng, "label": "1", "color": "e00518"}]
+            mkj = __import__("json").dumps(mk, ensure_ascii=False)
+            pcol1, pcol2 = st.columns(2)
+            with pcol1:
+                img1 = mapbox_static_cached(MAPBOX_STYLE_MAP, _lat, _lng, zoom_flur, 1000, 700, mkj)
+                st.image(img1, caption="Flurkarte (links) – Vorschau", use_column_width=True)
+            with pcol2:
+                img2 = mapbox_static_cached(MAPBOX_STYLE_SAT, _lat, _lng, zoom_luft, 1000, 700, mkj)
+                st.image(img2, caption="Luftbild / Satellit (rechts) – Vorschau", use_column_width=True)
+        except Exception as _e:
+            st.warning(f"Mapbox Vorschau nicht verfügbar: {_e}")
 
 st.divider()
 
@@ -652,7 +744,7 @@ st.info(
 # AUTO BUILD (texts length-matched to template)
 # =========================
 def generate_text_like_template_len(template_len: int, system: str, base_prompt: str):
-    target = clamp(int(template_len * 1.02), 600, 1700)  # fill a bit more than template sample
+    target = clamp(int(template_len * 1.06), 650, 2600)  # fill noticeably more than template sample  # fill a bit more than template sample
     prompt = (
         f"{base_prompt}\n\n"
         f"Vorgabe: Schreibe ungefähr {target} Zeichen (±10%). "
@@ -669,7 +761,7 @@ def generate_text_like_template_len(template_len: int, system: str, base_prompt:
         return t2.strip() if t2 else t1.strip()
     return t1.strip()
 
-def build_all_auto(prs_template: Presentation, title: str, address: str, stats: dict):
+def build_all_auto(prs_template: Presentation, title: str, address: str, stats: dict, zooms: dict | None = None):
     addr = address.replace("\n", ", ")
     lat, lng, geo = google_geocode(addr)
     city = extract_city_from_geocode(geo) or ""
@@ -679,6 +771,12 @@ def build_all_auto(prs_template: Presentation, title: str, address: str, stats: 
 
     macro_dist = macro_dist_text(city or "Stadt", macro_targets)
     micro_dist = micro_textblock(one_line(address), micro_targets)
+
+    zooms = zooms or {}
+    z_macro = float(zooms.get("macro", 10.5))
+    z_micro = float(zooms.get("micro", 13.2))
+    z_flur = float(zooms.get("flur", 17.0))
+    z_luft = float(zooms.get("luft", 17.0))
 
     # Build maps sized to picture placeholders to keep quality/aspect
     def map_for_placeholder(slide_idx, pic_name, style, zoom, markers):
@@ -712,10 +810,10 @@ def build_all_auto(prs_template: Presentation, title: str, address: str, stats: 
     if macro_targets.get("airport"):
         macro_markers.append({"lat": macro_targets["airport"]["lat"], "lng": macro_targets["airport"]["lng"], "label": "4", "color": "111111"})
 
-    macro_map = map_for_placeholder(3, "Grafik 12", MAPBOX_STYLE_MAP, 10.5, macro_markers)
-    micro_map = map_for_placeholder(5, "Grafik 4", MAPBOX_STYLE_MAP, 13.2, [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
-    flur_img = map_for_placeholder(6, "Grafik 4", MAPBOX_STYLE_MAP, 17.0, [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
-    luft_img = map_for_placeholder(6, "Grafik 5", MAPBOX_STYLE_SAT, 17.0, [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
+    macro_map = map_for_placeholder(3, "Grafik 12", MAPBOX_STYLE_MAP, z_macro, macro_markers)
+    micro_map = map_for_placeholder(5, "Grafik 4", MAPBOX_STYLE_MAP, z_micro, [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
+    flur_img = map_for_placeholder(6, "Grafik 4", MAPBOX_STYLE_MAP, z_flur, [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
+    luft_img = map_for_placeholder(6, "Grafik 5", MAPBOX_STYLE_SAT, z_luft, [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
 
     sys = "Du schreibst professionelle Exposé-Texte auf Deutsch, bankfähig, präzise, ohne Übertreibungen."
     facts = (
@@ -732,7 +830,7 @@ def build_all_auto(prs_template: Presentation, title: str, address: str, stats: 
     s4_tf_len = get_text_length(find_shape(prs_template.slides[3], "Textfeld 9"))
     s5_tf_len = get_text_length(find_shape(prs_template.slides[4], "Textfeld 5"))
 
-    p2_text = generate_text_like_template_len(s2_tf_len, sys, "Erstelle eine Vorhabensbeschreibung (1–2 Absätze).\n\n" + facts)
+    p2_text = generate_text_like_template_len(s2_tf_len, sys, "Erstelle eine ausführliche Vorhabensbeschreibung (2–3 Absätze) im professionellen Exposé-Stil. Beschreibe Objekt, Nutzung, Ziel der Entwicklung, Besonderheiten und Lagevorteile, ohne zu übertreiben.\n\n" + facts)
     p4_text = generate_text_like_template_len(s4_tf_len, sys, "Erstelle einen Makrolage-Text (1 Absatz).\n\n" + facts)
     p5_text = generate_text_like_template_len(s5_tf_len, sys, "Erstelle einen Mikrolage-Text (1 Absatz).\n\n" + facts)
 
@@ -747,11 +845,11 @@ def build_all_auto(prs_template: Presentation, title: str, address: str, stats: 
 # =========================
 # EXPORT
 # =========================
-def build_pptx_bytes():
+def build_pptx_bytes(zooms: dict | None = None):
     prs = Presentation(TEMPLATE_PATH)
 
     # auto content
-    auto = build_all_auto(prs, obj_title, obj_address, stats)
+    auto = build_all_auto(prs, obj_title, obj_address, stats, zooms=zooms)
 
     # slides
     s1 = prs.slides[0]
@@ -806,6 +904,7 @@ def build_pptx_bytes():
     # Slide 4
     if auto["p4_text"]:
         replace_text_preserve(find_shape(s4, "Textfeld 9"), auto["p4_text"])
+        force_shape_bold(find_shape(s4, "Textfeld 9"), False)
     replace_text_preserve(find_shape(s4, "Textfeld 18"), auto["macro_dist"])
     replace_picture_by_name(s4, "Grafik 12", auto["macro_map"])
 
@@ -867,6 +966,9 @@ def build_pptx_bytes():
             if pic_name:
                 replace_picture_by_name(ns, pic_name, f.read())
 
+    # Enforce Calibri everywhere (user requirement)
+    apply_calibri_everywhere(prs)
+
     buf = io.BytesIO()
     prs.save(buf)
     buf.seek(0)
@@ -878,7 +980,7 @@ filename = st.text_input("Dateiname", value="Expose_export.pptx")
 
 if st.button("PPTX erstellen", type="primary", use_container_width=True):
     try:
-        pptx_bytes = build_pptx_bytes()
+        pptx_bytes = build_pptx_bytes(zooms={"macro": zoom_macro, "micro": zoom_micro, "flur": zoom_flur, "luft": zoom_luft})
         st.success("Export fertig.")
         st.download_button(
             "Download PPTX",
