@@ -559,8 +559,8 @@ if not OPENAI_API_KEY:
     missing.append("OPENAI_API_KEY")
 if not GOOGLE_MAPS_API_KEY:
     missing.append("GOOGLE_MAPS_API_KEY")
-if not MAPBOX_TOKEN:
-    missing.append("MAPBOX_TOKEN")
+if not MAPBOX_API_KEY:
+    missing.append("MAPBOX_API_KEY")
 
 if missing:
     st.error("Fehlende Keys: " + ", ".join(missing))
