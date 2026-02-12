@@ -1,38 +1,252 @@
 import io
 import os
-import math
+import re
 import copy
-import json
+import math
 import requests
 import streamlit as st
 import pandas as pd
 
 from pptx import Presentation
-from pptx.util import Inches, Pt
 from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.enum.text import MSO_AUTO_SIZE
 
-
-# =========================
+# -------------------------
 # CONFIG
-# =========================
+# -------------------------
 TEMPLATE_PATH = os.getenv("PPTX_TEMPLATE_PATH", "template_nr2.pptx")
 
-# Secrets / ENV
-OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
-MAPBOX_TOKEN = os.getenv("MAPBOX_TOKEN", "")
-GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "") or st.secrets.get("OPENAI_API_KEY", "")
+GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "") or st.secrets.get("GOOGLE_MAPS_API_KEY", "")
+MAPBOX_TOKEN = os.getenv("MAPBOX_TOKEN", "") or st.secrets.get("MAPBOX_TOKEN", "")
 
-# Mapbox styles
-MAPBOX_STYLE_SAT = "mapbox/satellite-streets-v12"
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini")
+
 MAPBOX_STYLE_MAP = "mapbox/streets-v12"
+MAPBOX_STYLE_SAT = "mapbox/satellite-streets-v12"
 
-# ---------- Streamlit page ----------
-st.set_page_config(page_title="Cosimo Exposé Studio (Neu)", layout="wide")
+st.set_page_config(page_title="Cosimo Exposé Studio – Template (Auto)", layout="wide")
 
 
 # =========================
-# PPTX HELPERS
+# BASIC PARSING / FORMATTING
+# =========================
+def parse_euro_to_float(s):
+    if s is None:
+        return 0.0
+    s = str(s).strip()
+    if not s:
+        return 0.0
+    s = s.replace("€", "").replace(" ", "")
+    s = s.replace(".", "").replace(",", ".")
+    try:
+        return float(s)
+    except:
+        return 0.0
+
+
+def parse_area_to_float(s):
+    if s is None:
+        return 0.0
+    s = str(s).strip().lower()
+    s = s.replace("m²", "").replace(" ", "")
+    s = s.replace(".", "").replace(",", ".")
+    try:
+        return float(s)
+    except:
+        return 0.0
+
+
+def format_euro(x: float):
+    s = f"{x:,.0f}".replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"{s} €"
+
+
+def format_km_from_m(meters: float):
+    if meters is None:
+        return ""
+    km = meters / 1000.0
+    if km < 1:
+        return f"{int(round(meters))} m"
+    return f"{km:.1f}".replace(".", ",") + " km"
+
+
+def one_line(s: str):
+    return re.sub(r"\s+", " ", (s or "").strip())
+
+
+# =========================
+# GOOGLE API (wie in app-4.py)
+# =========================
+def gmaps_get(url, params, timeout=25):
+    r = requests.get(url, params=params, timeout=timeout)
+    if r.status_code != 200:
+        raise RuntimeError(f"Google API HTTP {r.status_code}")
+    return r.json()
+
+
+@st.cache_data(show_spinner=False)
+def google_geocode(address: str):
+    if not GOOGLE_MAPS_API_KEY:
+        raise RuntimeError("GOOGLE_MAPS_API_KEY fehlt.")
+    url = "https://maps.googleapis.com/maps/api/geocode/json"
+    data = gmaps_get(url, {"address": address, "language": "de", "key": GOOGLE_MAPS_API_KEY})
+    if data.get("status") != "OK" or not data.get("results"):
+        raise RuntimeError(f"Geocoding fehlgeschlagen: {data.get('status')}")
+    res = data["results"][0]
+    loc = res["geometry"]["location"]
+    return float(loc["lat"]), float(loc["lng"]), res
+
+
+@st.cache_data(show_spinner=False)
+def google_distance_matrix(origin_lat, origin_lng, dests_latlng, mode="driving"):
+    """
+    dests_latlng: list[(lat,lng)]
+    returns list[distance_m or None] in same order
+    """
+    if not GOOGLE_MAPS_API_KEY:
+        raise RuntimeError("GOOGLE_MAPS_API_KEY fehlt.")
+    if not dests_latlng:
+        return []
+
+    url = "https://maps.googleapis.com/maps/api/distancematrix/json"
+    destinations = "|".join([f"{lat},{lng}" for lat, lng in dests_latlng])
+    data = gmaps_get(
+        url,
+        {
+            "origins": f"{origin_lat},{origin_lng}",
+            "destinations": destinations,
+            "mode": mode,
+            "units": "metric",
+            "language": "de",
+            "key": GOOGLE_MAPS_API_KEY,
+        },
+    )
+    if data.get("status") != "OK":
+        return [None for _ in dests_latlng]
+
+    els = data["rows"][0]["elements"]
+    out = []
+    for el in els:
+        if el.get("status") != "OK":
+            out.append(None)
+        else:
+            out.append(float(el["distance"]["value"]))
+    return out
+
+
+@st.cache_data(show_spinner=False)
+def google_places_nearby(lat: float, lng: float, place_type: str, radius: int, max_results: int):
+    if not GOOGLE_MAPS_API_KEY:
+        raise RuntimeError("GOOGLE_MAPS_API_KEY fehlt.")
+    url = "https://maps.googleapis.com/maps/api/place/nearbysearch/json"
+    data = gmaps_get(
+        url,
+        {
+            "location": f"{lat},{lng}",
+            "radius": radius,
+            "type": place_type,
+            "language": "de",
+            "key": GOOGLE_MAPS_API_KEY,
+        },
+    )
+    if data.get("status") not in ("OK", "ZERO_RESULTS"):
+        return []
+    out = []
+    for rr in data.get("results", [])[:max_results]:
+        loc = (rr.get("geometry") or {}).get("location") or {}
+        if "lat" not in loc or "lng" not in loc:
+            continue
+        out.append({"name": rr.get("name"), "lat": float(loc["lat"]), "lng": float(loc["lng"]), "types": rr.get("types", [])})
+    return out
+
+
+@st.cache_data(show_spinner=False)
+def google_places_textsearch(query: str, max_results: int = 3):
+    if not GOOGLE_MAPS_API_KEY:
+        raise RuntimeError("GOOGLE_MAPS_API_KEY fehlt.")
+    url = "https://maps.googleapis.com/maps/api/place/textsearch/json"
+    data = gmaps_get(url, {"query": query, "language": "de", "key": GOOGLE_MAPS_API_KEY})
+    if data.get("status") not in ("OK", "ZERO_RESULTS"):
+        return []
+    out = []
+    for rr in data.get("results", [])[:max_results]:
+        loc = (rr.get("geometry") or {}).get("location") or {}
+        if "lat" not in loc or "lng" not in loc:
+            continue
+        out.append({"name": rr.get("name"), "lat": float(loc["lat"]), "lng": float(loc["lng"]), "types": rr.get("types", [])})
+    return out
+
+
+def extract_city_from_geocode(geo_result: dict) -> str:
+    comps = geo_result.get("address_components", []) or []
+    city = ""
+    for c in comps:
+        types = c.get("types", [])
+        if "locality" in types:
+            city = c.get("long_name", "")
+            break
+    if not city:
+        for c in comps:
+            types = c.get("types", [])
+            if "postal_town" in types or "administrative_area_level_2" in types:
+                city = c.get("long_name", "")
+                break
+    return city or ""
+
+
+# =========================
+# MAPBOX STATIC (wie du’s nutzt)
+# =========================
+@st.cache_data(show_spinner=False)
+def mapbox_static(style: str, center_lat: float, center_lng: float, zoom: float, width=1400, height=900, markers=None):
+    if not MAPBOX_TOKEN:
+        raise RuntimeError("MAPBOX_TOKEN fehlt.")
+    overlay = ""
+    if markers:
+        parts = []
+        for m in markers:
+            label = (m.get("label") or "1").lower()[:1]  # Mapbox pin labels only 1 char
+            color = (m.get("color") or "e00518").replace("#", "")
+            parts.append(f"pin-s-{label}+{color}({m['lng']},{m['lat']})")
+        overlay = ",".join(parts) + "/"
+
+    url = f"https://api.mapbox.com/styles/v1/{style}/static/{overlay}{center_lng},{center_lat},{zoom},0/{width}x{height}"
+    r = requests.get(url, params={"access_token": MAPBOX_TOKEN, "logo": "false", "attribution": "false"}, timeout=40)
+    if r.status_code != 200 or not r.content:
+        raise RuntimeError(f"Mapbox Static Fehler (HTTP {r.status_code}).")
+    return r.content
+
+
+# =========================
+# OPENAI (wie app-4: OpenAI client)
+# =========================
+def openai_generate(system: str, user: str, max_chars: int):
+    if not OPENAI_API_KEY:
+        return ""
+
+    try:
+        from openai import OpenAI
+        client = OpenAI(api_key=OPENAI_API_KEY)
+        resp = client.chat.completions.create(
+            model=OPENAI_MODEL,
+            messages=[
+                {"role": "system", "content": system},
+                {"role": "user", "content": user},
+            ],
+            temperature=0.5,
+        )
+        txt = (resp.choices[0].message.content or "").strip()
+        if len(txt) > max_chars:
+            txt = txt[:max_chars].rsplit(" ", 1)[0].strip()
+        return txt
+    except Exception as e:
+        st.warning(f"OpenAI Fehler: {e}")
+        return ""
+
+
+# =========================
+# PPTX HELPERS (Template: nur ersetzen, nix verschieben)
 # =========================
 def _shape_xml_index(slide, shape):
     spTree = slide.shapes._spTree
@@ -49,9 +263,6 @@ def _remove_shape(shape):
 
 
 def _add_pic_keep_zorder(slide, img_bytes, left, top, width, height, insert_at=None):
-    """
-    Add picture and (optionally) move it to a specific z-order index.
-    """
     pic = slide.shapes.add_picture(io.BytesIO(img_bytes), left, top, width=width, height=height)
     if insert_at is not None:
         spTree = slide.shapes._spTree
@@ -62,9 +273,6 @@ def _add_pic_keep_zorder(slide, img_bytes, left, top, width, height, insert_at=N
 
 
 def replace_picture_by_name(slide, shape_name, img_bytes):
-    """
-    Replace an existing picture shape by name, keeping exact position/size and z-order.
-    """
     target = None
     for sh in slide.shapes:
         if sh.name == shape_name and sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
@@ -80,16 +288,10 @@ def replace_picture_by_name(slide, shape_name, img_bytes):
 
 
 def set_text_keep_style(shape, new_text):
-    """
-    Replace text but keep first-run style as best as possible.
-    Also enables "text to fit shape" so it won't overflow.
-    """
     if not shape.has_text_frame:
         raise ValueError(f"Shape '{shape.name}' hat kein Textfeld.")
-
     tf = shape.text_frame
 
-    # capture style from first run if exists
     base_font = None
     if tf.paragraphs and tf.paragraphs[0].runs:
         r0 = tf.paragraphs[0].runs[0]
@@ -98,36 +300,31 @@ def set_text_keep_style(shape, new_text):
             "size": r0.font.size,
             "bold": r0.font.bold,
             "italic": r0.font.italic,
-            "color": getattr(getattr(r0.font.color, "rgb", None), "value", None)
         }
 
     tf.clear()
     tf.word_wrap = True
     tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
-
     p = tf.paragraphs[0]
     run = p.add_run()
-    run.text = new_text.strip()
+    run.text = (new_text or "").strip()
 
     if base_font:
         run.font.name = base_font["name"]
         run.font.size = base_font["size"]
         run.font.bold = base_font["bold"]
         run.font.italic = base_font["italic"]
-        # color handling is tricky across themes; we skip setting exact rgb if not safe.
 
 
-def find_shape(slide, name, must_exist=True):
+def find_shape(slide, name):
     for sh in slide.shapes:
         if sh.name == name:
             return sh
-    if must_exist:
-        raise ValueError(f"Shape '{name}' nicht gefunden.")
-    return None
+    raise ValueError(f"Shape '{name}' nicht gefunden.")
 
 
 def find_table(slide, name):
-    sh = find_shape(slide, name, must_exist=True)
+    sh = find_shape(slide, name)
     if sh.shape_type != MSO_SHAPE_TYPE.TABLE:
         raise ValueError(f"Shape '{name}' ist keine Tabelle.")
     return sh.table
@@ -144,141 +341,34 @@ def set_table_cell(table, r, c, text):
     run.text = str(text).strip()
 
 
-def remove_slide(prs, slide_index_0based):
-    """
-    Remove slide at index.
-    """
+def remove_slide_by_index(prs, idx):
     sldIdLst = prs.slides._sldIdLst
-    slides = list(prs.slides)
-    slide = slides[slide_index_0based]
-    rId = slide._element.getparent().attrib.get("r:id")
-    # safer way:
-    prs.part.drop_rel(slide._element.get("r:id"))
-    sldIdLst.remove(sldIdLst[slide_index_0based])
+    slide_id = sldIdLst[idx].rId
+    prs.part.drop_rel(slide_id)
+    del sldIdLst[idx]
 
 
 def duplicate_slide(prs, slide):
-    """
-    Duplicate slide by deep-copying its XML.
-    Returns new slide object (at end).
-    """
     new_slide = prs.slides.add_slide(slide.slide_layout)
-    # remove all shapes on new_slide
     for shp in list(new_slide.shapes):
         _remove_shape(shp)
-
-    # copy shapes xml
     for shp in slide.shapes:
         new_el = copy.deepcopy(shp._element)
         new_slide.shapes._spTree.insert_element_before(new_el, 'p:extLst')
-
     return new_slide
 
 
-# =========================
-# API HELPERS
-# =========================
-@st.cache_data(show_spinner=False)
-def mapbox_geocode(query: str):
-    if not MAPBOX_TOKEN:
-        raise RuntimeError("MAPBOX_TOKEN fehlt.")
-    url = f"https://api.mapbox.com/geocoding/v5/mapbox.places/{requests.utils.quote(query)}.json"
-    params = {"access_token": MAPBOX_TOKEN, "limit": 1, "language": "de"}
-    r = requests.get(url, params=params, timeout=30)
-    r.raise_for_status()
-    data = r.json()
-    feats = data.get("features", [])
-    if not feats:
-        raise ValueError(f"Adresse nicht gefunden: {query}")
-    lon, lat = feats[0]["center"]
-    return float(lat), float(lon), feats[0].get("place_name", query)
-
-
-@st.cache_data(show_spinner=False)
-def google_distance_km(origin: str, destination: str, mode="driving"):
-    if not GOOGLE_MAPS_API_KEY:
-        raise RuntimeError("GOOGLE_MAPS_API_KEY fehlt.")
-    url = "https://maps.googleapis.com/maps/api/distancematrix/json"
-    params = {
-        "origins": origin,
-        "destinations": destination,
-        "mode": mode,
-        "language": "de",
-        "units": "metric",
-        "key": GOOGLE_MAPS_API_KEY
-    }
-    r = requests.get(url, params=params, timeout=30)
-    r.raise_for_status()
-    data = r.json()
-    if data.get("status") != "OK":
-        raise RuntimeError(f"Google DistanceMatrix Fehler: {data}")
-    el = data["rows"][0]["elements"][0]
-    if el.get("status") != "OK":
-        raise RuntimeError(f"DistanceMatrix Element Fehler: {el}")
-    meters = el["distance"]["value"]
-    km = meters / 1000.0
-    return km
-
-
-def mapbox_static_image(style: str, center_lat: float, center_lon: float, zoom: float, width=1200, height=800, markers=None):
-    """
-    markers: list of dicts: {"lat":..., "lon":..., "label":"1", "color":"e00518"}
-    """
-    if not MAPBOX_TOKEN:
-        raise RuntimeError("MAPBOX_TOKEN fehlt.")
-
-    # Mapbox marker labels are single char [a-z0-9]
-    overlay = ""
-    if markers:
-        parts = []
-        for m in markers:
-            label = (m.get("label") or "1").lower()[:1]
-            color = (m.get("color") or "e00518").replace("#", "")
-            lon = m["lon"]
-            lat = m["lat"]
-            parts.append(f"pin-s-{label}+{color}({lon},{lat})")
-        overlay = ",".join(parts) + "/"
-
-    url = f"https://api.mapbox.com/styles/v1/{style}/static/{overlay}{center_lon},{center_lat},{zoom},0/{width}x{height}"
-    params = {"access_token": MAPBOX_TOKEN, "attribution": "false", "logo": "false"}
-    r = requests.get(url, params=params, timeout=60)
-    r.raise_for_status()
-    return r.content
-
-
-def openai_generate_text(system: str, user: str, max_chars: int = 900):
-    """
-    Minimal OpenAI call (works with openai>=1.x).
-    Falls back to manual text if no key.
-    """
-    if not OPENAI_API_KEY:
-        return ""
-
-    try:
-        from openai import OpenAI
-        client = OpenAI(api_key=OPENAI_API_KEY)
-        resp = client.chat.completions.create(
-            model="gpt-4.1-mini",
-            messages=[
-                {"role": "system", "content": system},
-                {"role": "user", "content": user},
-            ],
-            temperature=0.5,
-        )
-        text = resp.choices[0].message.content.strip()
-        if len(text) > max_chars:
-            text = text[:max_chars].rsplit(" ", 1)[0].strip()
-        return text
-    except Exception as e:
-        st.warning(f"OpenAI Fehler: {e}")
-        return ""
+def move_last_slide_before_last(prs):
+    sldIdLst = prs.slides._sldIdLst
+    last = sldIdLst[-1]
+    sldIdLst.remove(last)
+    sldIdLst.insert(len(sldIdLst) - 1, last)
 
 
 # =========================
-# UI STATE DEFAULTS
+# DEFAULT TABLES (wie vorher)
 # =========================
-def default_rent_table():
-    # Tabelle 6 (8x8) and Tabelle 5 (5x8) structure: user edits.
+def default_tables():
     t6 = pd.DataFrame(
         [
             ["EG", "GE 0.1", "1.222 m²", "Bosch AG", "01.03.2026", "10 Jahre", "19,40 € / m²", "284.482 €"],
@@ -302,608 +392,494 @@ def default_rent_table():
     return t6, t5
 
 
-def parse_euro_to_float(s: str):
-    if s is None:
-        return 0.0
-    s = str(s).strip()
-    if not s:
-        return 0.0
-    # "1.939.875 €" -> 1939875
-    s = s.replace("€", "").replace(" ", "")
-    s = s.replace(".", "").replace(",", ".")
-    try:
-        return float(s)
-    except:
-        return 0.0
+def compute_table_stats(df6: pd.DataFrame, df5: pd.DataFrame):
+    all_nm_pa = 0.0
+    all_area = 0.0
 
+    for df in (df6, df5):
+        for v in df.get("NM p.a.", []).tolist():
+            all_nm_pa += parse_euro_to_float(v)
+        for v in df.get("Mietfl.", []).tolist():
+            all_area += parse_area_to_float(v)
 
-def parse_area_to_float(s: str):
-    if s is None:
-        return 0.0
-    s = str(s).strip().lower()
-    s = s.replace("m²", "").replace(" ", "").replace(".", "").replace(",", ".")
-    try:
-        return float(s)
-    except:
-        return 0.0
+    avg_nm_m2 = 0.0
+    if all_area > 0:
+        # grobe Näherung: Jahresnetto / Fläche / 12
+        avg_nm_m2 = all_nm_pa / all_area / 12.0
 
-
-def format_euro(x: float):
-    # German-ish formatting without locale dependency
-    s = f"{x:,.0f}".replace(",", "X").replace(".", ",").replace("X", ".")
-    return f"{s} €"
-
-
-def format_km(x: float):
-    if x < 1:
-        return f"{int(round(x*1000))} m"
-    return f"{x:.1f}".replace(".", ",") + " km"
+    return {
+        "sum_nm_pa": all_nm_pa,
+        "sum_area": all_area,
+        "avg_nm_m2": avg_nm_m2,
+    }
 
 
 # =========================
-# UI
+# AUTO-POI LOGIC (vollautomatisch)
 # =========================
-st.title("Cosimo Exposé Studio – neue app.py (Template-basiert)")
+def uniq_by_name(pois):
+    seen = set()
+    out = []
+    for p in pois:
+        k = (p.get("name") or "").strip().lower()
+        if not k or k in seen:
+            continue
+        seen.add(k)
+        out.append(p)
+    return out
 
-with st.expander("Setup / Keys (Kurz)"):
-    st.write(
-        "- Lege `template_nr2.pptx` neben diese `app.py` (oder setze `PPTX_TEMPLATE_PATH`).\n"
-        "- Setze Secrets/ENV: `OPENAI_API_KEY`, `MAPBOX_TOKEN`, `GOOGLE_MAPS_API_KEY`.\n"
-        "- Export erstellt eine fertige PPTX auf Basis deiner Template."
-    )
 
-tab1, tab2, tab3, tab4, tab5, tab6, tab7, tab8, tab9, tab_floor, tab_export = st.tabs(
-    ["1 Deckblatt", "2 Vorhaben", "3 Eckdaten", "4 Makro", "5 Mikro", "6 Mikro-Entfernungen",
-     "7 Flurkarte/Luftbild", "8 Umgebung", "9 Visualisierung", "10+ Grundrisse", "Export"]
+def pick_nearest(origin_lat, origin_lng, pois, count, mode):
+    pois = uniq_by_name(pois)
+    dests = [(p["lat"], p["lng"]) for p in pois]
+    dists = google_distance_matrix(origin_lat, origin_lng, dests, mode=mode)
+    enriched = []
+    for i, p in enumerate(pois):
+        enriched.append({**p, "distance_m": dists[i] if i < len(dists) else None})
+    enriched.sort(key=lambda x: (x["distance_m"] is None, x["distance_m"] if x["distance_m"] is not None else 10**12))
+    return enriched[:count]
+
+
+def build_macro_targets(city: str, origin_lat: float, origin_lng: float):
+    # Stadtmitte / Hauptbahnhof / Flughafen: primär TextSearch, fallback Nearby
+    center = google_places_textsearch(f"{city} Stadtmitte", 3)
+    if not center:
+        center = google_places_textsearch(f"{city} Zentrum", 3)
+
+    hbf = google_places_textsearch(f"{city} Hauptbahnhof", 3)
+    airport = google_places_textsearch(f"Flughafen {city}", 3)
+
+    if not hbf:
+        hbf = google_places_nearby(origin_lat, origin_lng, "train_station", 40000, 5)
+    if not airport:
+        airport = google_places_nearby(origin_lat, origin_lng, "airport", 100000, 5)
+
+    # pick nearest of each group
+    center_pick = pick_nearest(origin_lat, origin_lng, center, 1, mode="driving")
+    hbf_pick = pick_nearest(origin_lat, origin_lng, hbf, 1, mode="driving")
+    airport_pick = pick_nearest(origin_lat, origin_lng, airport, 1, mode="driving")
+
+    return {
+        "center": center_pick[0] if center_pick else None,
+        "hbf": hbf_pick[0] if hbf_pick else None,
+        "airport": airport_pick[0] if airport_pick else None,
+    }
+
+
+def build_micro_targets(origin_lat: float, origin_lng: float):
+    # ÖPNV 2: mix aus subway/bus/train/transit
+    opnv = []
+    for t, rad, mx in [
+        ("transit_station", 5000, 6),
+        ("subway_station", 7000, 6),
+        ("bus_station", 4000, 6),
+        ("train_station", 7000, 6),
+    ]:
+        opnv += google_places_nearby(origin_lat, origin_lng, t, rad, mx)
+
+    nah = google_places_nearby(origin_lat, origin_lng, "supermarket", 2500, 8)
+
+    unis = google_places_nearby(origin_lat, origin_lng, "university", 15000, 8)
+
+    highlights = []
+    for t, rad, mx in [
+        ("tourist_attraction", 15000, 8),
+        ("museum", 15000, 6),
+        ("park", 12000, 6),
+    ]:
+        highlights += google_places_nearby(origin_lat, origin_lng, t, rad, mx)
+
+    opnv_pick = pick_nearest(origin_lat, origin_lng, opnv, 2, mode="walking")
+    nah_pick = pick_nearest(origin_lat, origin_lng, nah, 1, mode="walking")
+    uni_pick = pick_nearest(origin_lat, origin_lng, unis, 3, mode="driving")
+    hi_pick = pick_nearest(origin_lat, origin_lng, highlights, 2, mode="driving")
+
+    return {
+        "opnv": opnv_pick,
+        "nah": nah_pick,
+        "uni": uni_pick,
+        "hi": hi_pick,
+    }
+
+
+def micro_textblock(address_one_line: str, micro_targets: dict):
+    lines = []
+    lines.append(f"1   Projektstandort / {address_one_line}")
+    lines.append("")
+    lines.append("2 ÖPNV\t\t\t\tEntfernung")
+    for p in micro_targets.get("opnv", []):
+        lines.append(f"    {one_line(p.get('name'))}\t\t\t{format_km_from_m(p.get('distance_m'))}")
+    lines.append("")
+    lines.append("   Nahversorgung")
+    for p in micro_targets.get("nah", []):
+        lines.append(f"    {one_line(p.get('name'))}\t\t\t{format_km_from_m(p.get('distance_m'))}")
+    lines.append("")
+    lines.append("3 Universitäten (Uni) und Hochschule (HS)")
+    for p in micro_targets.get("uni", []):
+        lines.append(f"    {one_line(p.get('name'))}\t\t\t{format_km_from_m(p.get('distance_m'))}")
+    lines.append("")
+    lines.append("4 Highlights")
+    for p in micro_targets.get("hi", []):
+        lines.append(f"    {one_line(p.get('name'))}\t\t\t{format_km_from_m(p.get('distance_m'))}")
+    return "\n".join(lines)
+
+
+def macro_dist_lines(city: str, macro_targets: dict):
+    # Format wie in der Template (Textfeld 18) – 3 Zeilen
+    out = []
+    c = macro_targets.get("center")
+    h = macro_targets.get("hbf")
+    a = macro_targets.get("airport")
+
+    if c:
+        out.append(f"      {one_line(c.get('name'))}\t\t\t{format_km_from_m(c.get('distance_m'))}")
+    else:
+        out.append(f"      {city} Mitte\t\t\t")
+
+    if h:
+        out.append(f"      {one_line(h.get('name'))}\t\t\t{format_km_from_m(h.get('distance_m'))}")
+    else:
+        out.append(f"      {city} Hauptbahnhof\t\t\t")
+
+    if a:
+        out.append(f"      {one_line(a.get('name'))}\t\t\t{format_km_from_m(a.get('distance_m'))}")
+    else:
+        out.append(f"      Flughafen\t\t\t")
+
+    return "\n".join(out)
+
+
+# =========================
+# UI: MINIMAL INPUT
+# =========================
+st.title("Exposé – minimaler Input (KI + Distanzen + Karten automatisch)")
+
+missing = []
+if not OPENAI_API_KEY:
+    missing.append("OPENAI_API_KEY")
+if not GOOGLE_MAPS_API_KEY:
+    missing.append("GOOGLE_MAPS_API_KEY")
+if not MAPBOX_TOKEN:
+    missing.append("MAPBOX_TOKEN")
+
+if missing:
+    st.error("Fehlende Keys: " + ", ".join(missing))
+
+colA, colB = st.columns([1, 1])
+with colA:
+    obj_title = st.text_input("Titel", value="Bürogebäude (Neubau)")
+    obj_address = st.text_area("Adresse", value="Am Borsigturm 74\n13507 Berlin Tegel", height=90)
+
+with colB:
+    cover_img = st.file_uploader("Deckblatt-Bild (Seite 1 – Grafik 3)", type=["png", "jpg", "jpeg", "webp"])
+
+st.divider()
+
+# Page 2 images
+st.subheader("Bilder (Upload) – Rest automatisch")
+p2c1, p2c2 = st.columns(2)
+with p2c1:
+    p2_img_1 = st.file_uploader("Seite 2 Bild links (Picture 2)", type=["png", "jpg", "jpeg", "webp"], key="p2l")
+with p2c2:
+    p2_img_2 = st.file_uploader("Seite 2 Bild rechts (Grafik 100)", type=["png", "jpg", "jpeg", "webp"], key="p2r")
+
+# Page 3 image
+p3_img = st.file_uploader("Seite 3 Bild (Grafik 7)", type=["png", "jpg", "jpeg", "webp"], key="p3")
+
+# Page 5 images
+p5c1, p5c2 = st.columns(2)
+with p5c1:
+    p5_img_1 = st.file_uploader("Seite 5 Bild (Picture 4)", type=["png", "jpg", "jpeg", "webp"], key="p5l")
+with p5c2:
+    p5_img_2 = st.file_uploader("Seite 5 Bild (Picture 10)", type=["png", "jpg", "jpeg", "webp"], key="p5r")
+
+# Page 8 env
+st.subheader("Seite 8 – Umgebung (optional)")
+env_cols = st.columns(5)
+env_uploads = []
+for i in range(5):
+    with env_cols[i]:
+        env_uploads.append(st.file_uploader(f"Bild {i+1}", type=["png", "jpg", "jpeg", "webp"], key=f"env{i}"))
+
+# Page 9 visualization
+st.subheader("Seite 9 – Visualisierungen (optional)")
+v1, v2 = st.columns(2)
+with v1:
+    vis_1 = st.file_uploader("Bild 1 (Grafik 12)", type=["png", "jpg", "jpeg", "webp"], key="vis1")
+with v2:
+    vis_2 = st.file_uploader("Bild 2 (Grafik 11)", type=["png", "jpg", "jpeg", "webp"], key="vis2")
+
+# Floorplans
+st.subheader("Grundrisse (Seiten dynamisch)")
+floor_imgs = st.file_uploader("Grundriss-Bilder (mehrfach)", type=["png", "jpg", "jpeg", "webp"], accept_multiple_files=True)
+
+st.divider()
+
+# Tables
+st.subheader("Seite 3 – Tabellen (du gibst nur Zahlen/Zeilen ein, Rest berechnet)")
+if "t6" not in st.session_state:
+    t6, t5 = default_tables()
+    st.session_state["t6"] = t6
+    st.session_state["t5"] = t5
+
+t6_edit = st.data_editor(st.session_state["t6"], use_container_width=True, num_rows="fixed")
+t5_edit = st.data_editor(st.session_state["t5"], use_container_width=True, num_rows="fixed")
+
+st.session_state["t6"] = t6_edit
+st.session_state["t5"] = t5_edit
+
+stats = compute_table_stats(t6_edit, t5_edit)
+st.info(
+    f"Auto-Summe: **{stats['sum_area']:,.0f} m²**, **{format_euro(stats['sum_nm_pa'])}**, "
+    f"Ø **{stats['avg_nm_m2']:.2f} €/m²** (heuristisch)."
 )
 
-# ---------- PAGE 1 ----------
-with tab1:
-    c1, c2 = st.columns([1, 1])
-    with c1:
-        obj_title = st.text_input("Titel (Seite 1, Textfeld 21)", value="Bürogebäude (Neubau)")
-        obj_address = st.text_area("Adresse (Seite 1, Textfeld 22)", value="Am Borsigturm 74\n13507 Berlin Tegel", height=80)
-    with c2:
-        cover_img = st.file_uploader("Deckblatt-Bild ersetzen (Seite 1, Grafik 3)", type=["png", "jpg", "jpeg", "webp"])
+# Optional: Preview generated texts
+with st.expander("KI-Text Vorschau (automatisch generiert, optional ansehen)"):
+    st.write("Die Texte werden beim Export automatisch aus Titel, Adresse und Tabellenkennzahlen generiert.")
 
-# ---------- PAGE 2 ----------
-with tab2:
-    left_img_p2 = st.file_uploader("Seite 2 Bild 1 ersetzen (Picture 2)", type=["png", "jpg", "jpeg", "webp"], key="p2a")
-    right_img_p2 = st.file_uploader("Seite 2 Bild 2 ersetzen (Grafik 100)", type=["png", "jpg", "jpeg", "webp"], key="p2b")
 
-    st.subheader("Vorhabensbeschreibung – Text (ChatGPT oder manuell)")
-    p2_facts = st.text_area(
-        "Stichpunkte/Fakten für ChatGPT (z. B. Grundstück, Gebäude, Stellplätze, Vermietung, Besonderheiten)",
-        value="",
-        height=120
+# =========================
+# BUILD PPTX
+# =========================
+def build_all_auto(obj_title: str, obj_address: str, stats: dict):
+    # Geocode once
+    lat, lng, geo = google_geocode(obj_address.replace("\n", ", "))
+    city = extract_city_from_geocode(geo) or ""
+
+    # Macro targets (center/hbf/airport)
+    macro_targets = build_macro_targets(city or "Stadt", lat, lng)
+    macro_dists_text = macro_dist_lines(city or "Stadt", macro_targets)
+
+    # Micro targets (opnv/nah/uni/hi)
+    micro_targets = build_micro_targets(lat, lng)
+    micro_dists_text = micro_textblock(one_line(obj_address), micro_targets)
+
+    # Maps (Mapbox)
+    macro_markers = [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}]
+    # label 2/3/4 for center/hbf/airport if available
+    if macro_targets.get("center"):
+        macro_markers.append({"lat": macro_targets["center"]["lat"], "lng": macro_targets["center"]["lng"], "label": "2", "color": "111111"})
+    if macro_targets.get("hbf"):
+        macro_markers.append({"lat": macro_targets["hbf"]["lat"], "lng": macro_targets["hbf"]["lng"], "label": "3", "color": "111111"})
+    if macro_targets.get("airport"):
+        macro_markers.append({"lat": macro_targets["airport"]["lat"], "lng": macro_targets["airport"]["lng"], "label": "4", "color": "111111"})
+
+    macro_map = mapbox_static(MAPBOX_STYLE_MAP, lat, lng, zoom=10.5, width=1400, height=900, markers=macro_markers)
+
+    micro_markers = [{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}]
+    # add up to 9 more markers (a..)
+    lab = "2"
+    for group in ["opnv", "nah", "uni", "hi"]:
+        for p in micro_targets.get(group, []):
+            micro_markers.append({"lat": p["lat"], "lng": p["lng"], "label": lab, "color": "111111"})
+            # next label char
+            lab = chr(ord(lab) + 1) if lab.isalpha() else str(int(lab) + 1)
+            if len(micro_markers) >= 10:
+                break
+        if len(micro_markers) >= 10:
+            break
+
+    micro_map = mapbox_static(MAPBOX_STYLE_MAP, lat, lng, zoom=13.2, width=1400, height=900, markers=micro_markers)
+
+    # Slide 7 "Flurkarte" + Luftbild (Mapbox)
+    flur_img = mapbox_static(MAPBOX_STYLE_MAP, lat, lng, zoom=17.0, width=1200, height=900, markers=[{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
+    luft_img = mapbox_static(MAPBOX_STYLE_SAT, lat, lng, zoom=17.0, width=1200, height=900, markers=[{"lat": lat, "lng": lng, "label": "1", "color": "e00518"}])
+
+    # AI texts
+    sys = "Du schreibst professionelle Exposé-Texte auf Deutsch. Präzise, bankfähig, keine Bulletpoints, keine Übertreibungen."
+    facts = (
+        f"Titel: {obj_title}\n"
+        f"Adresse: {one_line(obj_address)}\n"
+        f"Gesamtmietfläche (Summe): {stats['sum_area']:.0f} m²\n"
+        f"Jahresnettomiete (Summe): {format_euro(stats['sum_nm_pa'])}\n"
+        f"Ø Nettomiete (heuristisch): {stats['avg_nm_m2']:.2f} €/m²\n"
+        f"Stadt: {city}\n"
     )
 
-    colA, colB = st.columns([1, 1])
-    with colA:
-        if st.button("Text mit ChatGPT erzeugen (Seite 2)", use_container_width=True):
-            system = "Du schreibst professionelle Exposé-Texte auf Deutsch, präzise, bankfähig."
-            user = (
-                "Erstelle eine Vorhabensbeschreibung in 1–2 Absätzen. "
-                "Keine Überschrift, keine Bulletpoints. Maximal so lang, dass es in ein Textfeld passt.\n\n"
-                f"Fakten:\n{p2_facts}"
-            )
-            st.session_state["p2_text"] = openai_generate_text(system, user, max_chars=1300)
-
-    with colB:
-        p2_text = st.text_area(
-            "Text (wird in Seite 2 Textfeld 3 geschrieben)",
-            value=st.session_state.get("p2_text", ""),
-            height=220
-        )
-        st.session_state["p2_text"] = p2_text
-
-
-# ---------- PAGE 3 ----------
-with tab3:
-    st.subheader("Eckdaten-Tabellen (bearbeiten + Auto-Summe)")
-
-    colL, colR = st.columns([1, 1])
-    with colL:
-        img_p3 = st.file_uploader("Seite 3 Bild ersetzen (Grafik 7)", type=["png", "jpg", "jpeg", "webp"], key="p3img")
-
-        st.caption("Tabelle 4 (2x2)")
-        g1 = st.text_input("Grundstücksgröße (Tabelle 4, Zeile 0 Spalte 1)", value="3.604 m²")
-        g2 = st.text_input("Gesamtmietfläche (Tabelle 4, Zeile 1 Spalte 1)", value="8.502 m²")
-        st.session_state["t4_vals"] = (g1, g2)
-
-    with colR:
-        if "rent_t6" not in st.session_state:
-            t6, t5 = default_rent_table()
-            st.session_state["rent_t6"] = t6
-            st.session_state["rent_t5"] = t5
-
-        st.caption("Tabelle 6 (Haupttabelle)")
-        t6_edit = st.data_editor(st.session_state["rent_t6"], num_rows="fixed", use_container_width=True, key="t6ed")
-        st.session_state["rent_t6"] = t6_edit
-
-        st.caption("Tabelle 5 (Rest + Summe wird berechnet)")
-        t5_edit = st.data_editor(st.session_state["rent_t5"], num_rows="fixed", use_container_width=True, key="t5ed")
-        st.session_state["rent_t5"] = t5_edit
-
-        # Auto sum
-        all_nm_pa = 0.0
-        for df in (t6_edit, t5_edit):
-            for v in df["NM p.a."].tolist():
-                all_nm_pa += parse_euro_to_float(v)
-
-        all_area = 0.0
-        for df in (t6_edit, t5_edit):
-            for v in df["Mietfl."].tolist():
-                all_area += parse_area_to_float(v)
-
-        avg_nm_m2 = 0.0
-        if all_area > 0:
-            avg_nm_m2 = all_nm_pa / all_area / 12.0  # approx per month per m² if area is m²; this is heuristic
-
-        st.info(
-            f"Auto-Summe (für Summe-Zeile): **{all_area:,.0f} m²**, **{format_euro(all_nm_pa)}**, "
-            f"Ø **{avg_nm_m2:.2f} €/m²** (heuristisch)."
-        )
-        st.session_state["sum_area"] = all_area
-        st.session_state["sum_nm_pa"] = all_nm_pa
-        st.session_state["avg_nm_m2"] = avg_nm_m2
-
-
-# ---------- PAGE 4 ----------
-with tab4:
-    st.subheader("Makrolage")
-
-    macro_city = st.text_input("Stadt (für Makrotext)", value="Berlin")
-    macro_address = st.text_input("Objektadresse (für Distanzberechnung & Geocoding)", value=obj_address.replace("\n", ", "))
-
-    col1, col2 = st.columns([1, 1])
-    with col1:
-        st.caption("Makro-Text (ChatGPT)")
-        macro_facts = st.text_area("Stichpunkte (Wirtschaft, Anbindung, Besonderheiten)", value="", height=120)
-        if st.button("Makro-Text erzeugen", use_container_width=True):
-            system = "Du schreibst professionelle Exposé-Texte auf Deutsch, bankfähig, ohne Übertreibungen."
-            user = (
-                "Schreibe einen Makrolage-Text (1 Absatz) für eine Immobilie. "
-                "Maximal so lang, dass er in ein Textfeld passt. Keine Bulletpoints.\n\n"
-                f"Stadt: {macro_city}\n"
-                f"Objekt: {macro_address}\n"
-                f"Stichpunkte:\n{macro_facts}"
-            )
-            st.session_state["macro_text"] = openai_generate_text(system, user, max_chars=1400)
-
-        macro_text = st.text_area("Makro-Text (Seite 4 Textfeld 9)", value=st.session_state.get("macro_text", ""), height=220)
-        st.session_state["macro_text"] = macro_text
-
-    with col2:
-        st.caption("Distanzen (Google) + Makro-Karte (Mapbox)")
-        city_center_query = st.text_input("Stadtmitte Query", value=f"{macro_city} Mitte")
-        hbf_query = st.text_input("Hauptbahnhof Query", value=f"{macro_city} Hauptbahnhof")
-        airport_query = st.text_input("Flughafen Query", value=f"Flughafen {macro_city}")
-
-        if st.button("Distanzen berechnen + Makro-Karte vorbereiten", use_container_width=True):
-            # distances
-            d1 = google_distance_km(macro_address, city_center_query)
-            d2 = google_distance_km(macro_address, hbf_query)
-            d3 = google_distance_km(macro_address, airport_query)
-
-            st.session_state["macro_dist_lines"] = [
-                f"{macro_city} Mitte\t\t\t{format_km(d1)}",
-                f"{macro_city} Hauptbahnhof\t\t\t{format_km(d2)}",
-                f"Flughafen\t\t\t{format_km(d3)}",
-            ]
-
-            # coords
-            lat_o, lon_o, _ = mapbox_geocode(macro_address)
-            lat_c, lon_c, _ = mapbox_geocode(city_center_query)
-            lat_h, lon_h, _ = mapbox_geocode(hbf_query)
-            lat_a, lon_a, _ = mapbox_geocode(airport_query)
-
-            # center: object
-            img = mapbox_static_image(
-                style=MAPBOX_STYLE_MAP,
-                center_lat=lat_o,
-                center_lon=lon_o,
-                zoom=10.5,
-                width=1400,
-                height=900,
-                markers=[
-                    {"lat": lat_o, "lon": lon_o, "label": "1", "color": "e00518"},
-                    {"lat": lat_c, "lon": lon_c, "label": "2", "color": "111111"},
-                    {"lat": lat_h, "lon": lon_h, "label": "3", "color": "111111"},
-                    {"lat": lat_a, "lon": lon_a, "label": "4", "color": "111111"},
-                ],
-            )
-            st.session_state["macro_map_img"] = img
-
-        dist_lines = st.session_state.get("macro_dist_lines", [])
-        st.text_area("Distanz-Liste (Seite 4 Textfeld 18)", value="\n".join(dist_lines), height=120)
-
-        if st.session_state.get("macro_map_img"):
-            st.image(st.session_state["macro_map_img"], caption="Makrolage Mapbox Vorschau (für Seite 4 Grafik 12)", use_container_width=True)
-
-
-# ---------- PAGE 5 ----------
-with tab5:
-    st.subheader("Mikrolage")
-    micro_facts = st.text_area("Stichpunkte für Mikrolage (Umfeld, ÖPNV, Versorgung, Highlights)", value="", height=120)
-    if st.button("Mikro-Text erzeugen", use_container_width=True):
-        system = "Du schreibst professionelle Exposé-Texte auf Deutsch, präzise, ohne Bulletpoints."
-        user = (
-            "Schreibe einen Mikrolage-Text (1 Absatz) für eine Immobilie. "
-            "Maximal so lang, dass er in ein Textfeld passt. Keine Bulletpoints.\n\n"
-            f"Objektadresse: {macro_address}\n"
-            f"Stichpunkte:\n{micro_facts}"
-        )
-        st.session_state["micro_text"] = openai_generate_text(system, user, max_chars=1400)
-
-    micro_text = st.text_area("Mikrolage-Text (Seite 5 Textfeld 5)", value=st.session_state.get("micro_text", ""), height=220)
-    st.session_state["micro_text"] = micro_text
-
-    colA, colB = st.columns(2)
-    with colA:
-        micro_img_left = st.file_uploader("Seite 5 Bild links ersetzen (Picture 4)", type=["png", "jpg", "jpeg", "webp"], key="p5l")
-    with colB:
-        micro_img_right = st.file_uploader("Seite 5 Bild rechts ersetzen (Picture 10)", type=["png", "jpg", "jpeg", "webp"], key="p5r")
-
-
-# ---------- PAGE 6 ----------
-with tab6:
-    st.subheader("Mikrolage – Standortentfernungen (Google + Mapbox)")
-
-    origin_addr = st.text_input("Projektstandort (Adresse)", value=macro_address)
-
-    col1, col2 = st.columns(2)
-    with col1:
-        opnv_a = st.text_input("ÖPNV Standort 1", value="Bushaltestelle nahe Objekt")
-        opnv_b = st.text_input("ÖPNV Standort 2", value="U-Bahn nahe Objekt")
-        nah = st.text_input("Nahversorgung", value="Supermarkt nahe Objekt")
-        uni_a = st.text_input("Universität/Hochschule 1", value="Universität")
-        uni_b = st.text_input("Universität/Hochschule 2", value="Hochschule")
-        uni_c = st.text_input("Universität/Hochschule 3", value="Technische Universität")
-        hi_a = st.text_input("Highlight 1", value="Park")
-        hi_b = st.text_input("Highlight 2", value="Museum")
-
-    with col2:
-        if st.button("Mikro-Entfernungen berechnen + Karte", use_container_width=True):
-            # Distances
-            d_opnv_a = google_distance_km(origin_addr, opnv_a)
-            d_opnv_b = google_distance_km(origin_addr, opnv_b)
-            d_nah = google_distance_km(origin_addr, nah)
-            d_uni_a = google_distance_km(origin_addr, uni_a)
-            d_uni_b = google_distance_km(origin_addr, uni_b)
-            d_uni_c = google_distance_km(origin_addr, uni_c)
-            d_hi_a = google_distance_km(origin_addr, hi_a)
-            d_hi_b = google_distance_km(origin_addr, hi_b)
-
-            # Build text similar to template block
-            lines = []
-            lines.append(f"1   Projektstandort / {origin_addr}")
-            lines.append("")
-            lines.append("2 ÖPNV\t\t\t\tEntfernung")
-            lines.append(f"    {opnv_a}\t\t\t{format_km(d_opnv_a)}")
-            lines.append(f"    {opnv_b}\t\t\t{format_km(d_opnv_b)}")
-            lines.append("")
-            lines.append("   Nahversorgung")
-            lines.append(f"    {nah}\t\t\t{format_km(d_nah)}")
-            lines.append("")
-            lines.append("3 Universitäten (Uni) und Hochschule (HS)")
-            lines.append(f"    {uni_a}\t\t\t{format_km(d_uni_a)}")
-            lines.append(f"    {uni_b}\t\t\t{format_km(d_uni_b)}")
-            lines.append(f"    {uni_c}\t\t\t{format_km(d_uni_c)}")
-            lines.append("")
-            lines.append("4 Highlights")
-            lines.append(f"    {hi_a}\t\t\t{format_km(d_hi_a)}")
-            lines.append(f"    {hi_b}\t\t\t{format_km(d_hi_b)}")
-
-            st.session_state["micro_dist_text"] = "\n".join(lines)
-
-            # Map image
-            lat_o, lon_o, _ = mapbox_geocode(origin_addr)
-            pts = []
-            for lab, q in [("1", origin_addr), ("2", opnv_a), ("3", opnv_b), ("4", nah), ("5", uni_a), ("6", uni_b), ("7", uni_c), ("8", hi_a), ("9", hi_b)]:
-                try:
-                    lat, lon, _ = mapbox_geocode(q)
-                    pts.append({"lat": lat, "lon": lon, "label": lab, "color": "e00518" if lab == "1" else "111111"})
-                except:
-                    pass
-
-            st.session_state["micro_map_img"] = mapbox_static_image(
-                style=MAPBOX_STYLE_MAP,
-                center_lat=lat_o,
-                center_lon=lon_o,
-                zoom=13.0,
-                width=1400,
-                height=900,
-                markers=pts[:15]
-            )
-
-        micro_dist_text = st.text_area(
-            "Textblock (Seite 6 Textfeld 6)",
-            value=st.session_state.get("micro_dist_text", ""),
-            height=260
-        )
-        st.session_state["micro_dist_text"] = micro_dist_text
-
-        if st.session_state.get("micro_map_img"):
-            st.image(st.session_state["micro_map_img"], caption="Mikrolage Karte Vorschau (für Seite 6 Grafik 4)", use_container_width=True)
-
-
-# ---------- PAGE 7 ----------
-with tab7:
-    st.subheader("Flurkarte & Luftbild (Seite 7)")
-
-    col1, col2 = st.columns(2)
-    with col1:
-        flur_upload = st.file_uploader("Flurkarte (Upload optional) – ersetzt Grafik 4", type=["png", "jpg", "jpeg", "webp"], key="flur")
-    with col2:
-        luft_upload = st.file_uploader("Luftbild (Upload optional) – ersetzt Grafik 5", type=["png", "jpg", "jpeg", "webp"], key="luft")
-
-    if st.button("Alternativ per Mapbox generieren (wenn kein Upload)", use_container_width=True):
-        lat, lon, _ = mapbox_geocode(macro_address)
-        if not flur_upload:
-            st.session_state["flur_img"] = mapbox_static_image(MAPBOX_STYLE_MAP, lat, lon, zoom=16, width=1200, height=900, markers=[{"lat": lat, "lon": lon, "label": "1"}])
-        if not luft_upload:
-            st.session_state["luft_img"] = mapbox_static_image(MAPBOX_STYLE_SAT, lat, lon, zoom=17, width=1200, height=900, markers=[{"lat": lat, "lon": lon, "label": "1"}])
-
-    if st.session_state.get("flur_img"):
-        st.image(st.session_state["flur_img"], caption="Flurkarte Vorschau", use_container_width=True)
-    if st.session_state.get("luft_img"):
-        st.image(st.session_state["luft_img"], caption="Luftbild Vorschau", use_container_width=True)
-
-
-# ---------- PAGE 8 ----------
-with tab8:
-    st.subheader("Bilder – Umgebung (Seite 8)")
-    env_imgs = []
-    cols = st.columns(5)
-    keys = ["env1", "env2", "env3", "env4", "env5"]
-    for i in range(5):
-        with cols[i]:
-            env_imgs.append(st.file_uploader(f"Bild {i+1}", type=["png", "jpg", "jpeg", "webp"], key=keys[i]))
-    st.session_state["env_imgs"] = env_imgs
-
-
-# ---------- PAGE 9 ----------
-with tab9:
-    st.subheader("Visualisierungen / Innenraum (Seite 9)")
-    col1, col2 = st.columns(2)
-    with col1:
-        vis1 = st.file_uploader("Bild 1 (Grafik 12)", type=["png", "jpg", "jpeg", "webp"], key="vis1")
-    with col2:
-        vis2 = st.file_uploader("Bild 2 (Grafik 11)", type=["png", "jpg", "jpeg", "webp"], key="vis2")
-    st.session_state["vis_imgs"] = [vis1, vis2]
-
-
-# ---------- FLOORPLANS ----------
-with tab_floor:
-    st.subheader("Grundrisse (dynamische Seitenanzahl)")
-    st.caption("Wenn du 1 Grundriss hochlädst, wird nur 1 Seite erstellt. Bei mehreren entsprechend mehr.")
-    floor_imgs = st.file_uploader(
-        "Grundriss-Bilder (mehrfach auswählen)",
-        type=["png", "jpg", "jpeg", "webp"],
-        accept_multiple_files=True,
-        key="floor_imgs"
+    p2_user = (
+        "Schreibe eine Vorhabensbeschreibung (1–2 Absätze). "
+        "Sie muss in ein Textfeld passen (kurz, aber hochwertig). "
+        "Keine Überschrift, keine Bulletpoints.\n\n"
+        + facts
     )
-    floor_titles = st.text_area(
-        "Optional: Titel pro Grundriss (eine Zeile pro Bild). Leer lassen = automatische Nummerierung.",
-        value="",
-        height=120
+    p4_user = (
+        "Schreibe einen Makrolage-Text (1 Absatz). "
+        "Er muss in ein Textfeld passen. Keine Bulletpoints.\n\n"
+        + facts
     )
-    st.session_state["floor_imgs_list"] = floor_imgs
-    st.session_state["floor_titles_raw"] = floor_titles
+    p5_user = (
+        "Schreibe einen Mikrolage-Text (1 Absatz). "
+        "Er muss in ein Textfeld passen. Keine Bulletpoints.\n\n"
+        + facts
+    )
+
+    p2_text = openai_generate(sys, p2_user, max_chars=1300)
+    p4_text = openai_generate(sys, p4_user, max_chars=1400)
+    p5_text = openai_generate(sys, p5_user, max_chars=1400)
+
+    return {
+        "lat": lat, "lng": lng, "city": city,
+        "p2_text": p2_text,
+        "p4_text": p4_text,
+        "p5_text": p5_text,
+        "macro_dists_text": macro_dists_text,
+        "micro_dists_text": micro_dists_text,
+        "macro_map": macro_map,
+        "micro_map": micro_map,
+        "flur_img": flur_img,
+        "luft_img": luft_img,
+    }
 
 
-# ---------- EXPORT ----------
-with tab_export:
-    st.subheader("Export PPTX")
+def build_pptx_bytes():
+    prs = Presentation(TEMPLATE_PATH)
 
-    def build_pptx_bytes():
-        prs = Presentation(TEMPLATE_PATH)
+    # slides
+    s1 = prs.slides[0]
+    s2 = prs.slides[1]
+    s3 = prs.slides[2]
+    s4 = prs.slides[3]
+    s5 = prs.slides[4]
+    s6 = prs.slides[5]
+    s7 = prs.slides[6]
+    s8 = prs.slides[7]
+    s9 = prs.slides[8]
+    # floor slides original: indices 9..12
+    last_slide = prs.slides[13]  # remains unchanged
 
-        # Slide references (template has 14 slides)
-        s1 = prs.slides[0]
-        s2 = prs.slides[1]
-        s3 = prs.slides[2]
-        s4 = prs.slides[3]
-        s5 = prs.slides[4]
-        s6 = prs.slides[5]
-        s7 = prs.slides[6]
-        s8 = prs.slides[7]
-        s9 = prs.slides[8]
-        # s10-13 will be replaced dynamically
-        # s14 remains unchanged
+    # auto compute
+    auto = build_all_auto(obj_title, obj_address, stats)
 
-        # --- Page 1 text & cover image ---
-        set_text_keep_style(find_shape(s1, "Textfeld 21"), obj_title)
-        set_text_keep_style(find_shape(s1, "Textfeld 22"), obj_address)
+    # --- Slide 1 ---
+    set_text_keep_style(find_shape(s1, "Textfeld 21"), obj_title)
+    set_text_keep_style(find_shape(s1, "Textfeld 22"), obj_address)
 
-        if cover_img is not None:
-            replace_picture_by_name(s1, "Grafik 3", cover_img.read())
+    if cover_img is not None:
+        replace_picture_by_name(s1, "Grafik 3", cover_img.read())
 
-        # --- Page 2 images & text ---
-        if left_img_p2 is not None:
-            replace_picture_by_name(s2, "Picture 2", left_img_p2.read())
-        if right_img_p2 is not None:
-            replace_picture_by_name(s2, "Grafik 100", right_img_p2.read())
+    # --- Slide 2 ---
+    if p2_img_1 is not None:
+        replace_picture_by_name(s2, "Picture 2", p2_img_1.read())
+    if p2_img_2 is not None:
+        replace_picture_by_name(s2, "Grafik 100", p2_img_2.read())
+    if auto["p2_text"]:
+        set_text_keep_style(find_shape(s2, "Textfeld 3"), auto["p2_text"])
 
-        p2_txt = st.session_state.get("p2_text", "").strip()
-        if p2_txt:
-            set_text_keep_style(find_shape(s2, "Textfeld 3"), p2_txt)
+    # --- Slide 3 (tables + pic) ---
+    if p3_img is not None:
+        replace_picture_by_name(s3, "Grafik 7", p3_img.read())
 
-        # --- Page 3 image & tables ---
-        if img_p3 is not None:
-            replace_picture_by_name(s3, "Grafik 7", img_p3.read())
+    t4 = find_table(s3, "Tabelle 4")
+    # Template expects those two cells; we keep default labels and only set values if you want.
+    # Du kannst hier später noch weitere Eingaben ergänzen.
+    set_table_cell(t4, 0, 1, f"{stats['sum_area']:,.0f}".replace(",", ".") + " m²" if stats["sum_area"] else "")
+    set_table_cell(t4, 1, 1, f"{stats['sum_area']:,.0f}".replace(",", ".") + " m²" if stats["sum_area"] else "")
 
-        # Table 4 updates (2x2)
-        t4 = find_table(s3, "Tabelle 4")
-        g1, g2 = st.session_state.get("t4_vals", ("", ""))
-        set_table_cell(t4, 0, 1, g1)
-        set_table_cell(t4, 1, 1, g2)
+    t6 = find_table(s3, "Tabelle 6")
+    for i in range(min(7, len(t6_edit))):
+        row = t6_edit.iloc[i].tolist()
+        for c in range(8):
+            set_table_cell(t6, i + 1, c, row[c] if c < len(row) else "")
 
-        # Table 6 (8x8) first row is header in pptx; we fill rows 1..7
-        t6 = find_table(s3, "Tabelle 6")
-        df6 = st.session_state.get("rent_t6", pd.DataFrame())
-        # Write rows (limit to 7)
-        for i in range(min(7, len(df6))):
-            row = df6.iloc[i].tolist()
-            for c in range(8):
-                set_table_cell(t6, i + 1, c, row[c] if c < len(row) else "")
+    t5 = find_table(s3, "Tabelle 5")
+    for i in range(min(3, len(t5_edit))):
+        row = t5_edit.iloc[i].tolist()
+        for c in range(8):
+            set_table_cell(t5, i, c, row[c] if c < len(row) else "")
 
-        # Table 5 (5x8): rows 0..2 are items, row 4 is sum row in template
-        t5 = find_table(s3, "Tabelle 5")
-        df5 = st.session_state.get("rent_t5", pd.DataFrame())
-        for i in range(min(3, len(df5))):
-            row = df5.iloc[i].tolist()
-            for c in range(8):
-                set_table_cell(t5, i, c, row[c] if c < len(row) else "")
+    # Sum row on template: row 4
+    set_table_cell(t5, 4, 0, "Summe")
+    set_table_cell(t5, 4, 1, f"{stats['sum_area']:,.0f}".replace(",", ".") + " m²" if stats["sum_area"] else "")
+    set_table_cell(t5, 4, 6, f"{stats['avg_nm_m2']:.2f}".replace(".", ",") + " € / m²" if stats["avg_nm_m2"] else "")
+    set_table_cell(t5, 4, 7, format_euro(stats["sum_nm_pa"]) if stats["sum_nm_pa"] else "")
 
-        # Sum row
-        sum_area = st.session_state.get("sum_area", 0.0)
-        sum_nm_pa = st.session_state.get("sum_nm_pa", 0.0)
-        avg_nm_m2 = st.session_state.get("avg_nm_m2", 0.0)
+    # --- Slide 4 (macro) ---
+    if auto["p4_text"]:
+        set_text_keep_style(find_shape(s4, "Textfeld 9"), auto["p4_text"])
+    set_text_keep_style(find_shape(s4, "Textfeld 18"), auto["macro_dists_text"])
+    replace_picture_by_name(s4, "Grafik 12", auto["macro_map"])
 
-        set_table_cell(t5, 4, 0, "Summe")
-        set_table_cell(t5, 4, 1, f"{sum_area:,.0f}".replace(",", ".") + " m²" if sum_area else "")
-        set_table_cell(t5, 4, 6, f"{avg_nm_m2:.2f}".replace(".", ",") + " € / m²" if avg_nm_m2 else "")
-        set_table_cell(t5, 4, 7, format_euro(sum_nm_pa) if sum_nm_pa else "")
+    # --- Slide 5 (micro) ---
+    if auto["p5_text"]:
+        set_text_keep_style(find_shape(s5, "Textfeld 5"), auto["p5_text"])
+    if p5_img_1 is not None:
+        replace_picture_by_name(s5, "Picture 4", p5_img_1.read())
+    if p5_img_2 is not None:
+        replace_picture_by_name(s5, "Picture 10", p5_img_2.read())
 
-        # --- Page 4 macro text, distances, map ---
-        macro_txt = st.session_state.get("macro_text", "").strip()
-        if macro_txt:
-            set_text_keep_style(find_shape(s4, "Textfeld 9"), macro_txt)
+    # --- Slide 6 (micro distances + map) ---
+    set_text_keep_style(find_shape(s6, "Textfeld 6"), auto["micro_dists_text"])
+    replace_picture_by_name(s6, "Grafik 4", auto["micro_map"])
 
-        dist_lines = st.session_state.get("macro_dist_lines", [])
-        if dist_lines:
-            set_text_keep_style(find_shape(s4, "Textfeld 18"), "\n".join(dist_lines))
+    # --- Slide 7 (flur + luft, auto) ---
+    replace_picture_by_name(s7, "Grafik 4", auto["flur_img"])
+    replace_picture_by_name(s7, "Grafik 5", auto["luft_img"])
 
-        if st.session_state.get("macro_map_img"):
-            replace_picture_by_name(s4, "Grafik 12", st.session_state["macro_map_img"])
+    # --- Slide 8 env pics ---
+    env_map = ["Grafik 9", "Grafik 10", "Grafik 11", "Grafik 17", "Grafik 8"]
+    for name, up in zip(env_map, env_uploads):
+        if up is not None:
+            replace_picture_by_name(s8, name, up.read())
 
-        # --- Page 5 micro text & images ---
-        micro_txt = st.session_state.get("micro_text", "").strip()
-        if micro_txt:
-            set_text_keep_style(find_shape(s5, "Textfeld 5"), micro_txt)
+    # --- Slide 9 vis pics ---
+    vis_map = [("Grafik 12", vis_1), ("Grafik 11", vis_2)]
+    for name, up in vis_map:
+        if up is not None:
+            replace_picture_by_name(s9, name, up.read())
 
-        if micro_img_left is not None:
-            replace_picture_by_name(s5, "Picture 4", micro_img_left.read())
-        if micro_img_right is not None:
-            replace_picture_by_name(s5, "Picture 10", micro_img_right.read())
+    # --- Floorplans dynamic (insert before last slide) ---
+    base_floor = prs.slides[9]  # slide 10 template
+    # Remove original slides 10-13 (indices 9..12) from back to front
+    for idx in [12, 11, 10, 9]:
+        remove_slide_by_index(prs, idx)
 
-        # --- Page 6 micro distances text & map ---
-        md_txt = st.session_state.get("micro_dist_text", "").strip()
-        if md_txt:
-            set_text_keep_style(find_shape(s6, "Textfeld 6"), md_txt)
+    # Add new floorplan slides
+    if floor_imgs:
+        for i, f in enumerate(floor_imgs):
+            ns = duplicate_slide(prs, base_floor)
+            move_last_slide_before_last(prs)
 
-        if st.session_state.get("micro_map_img"):
-            replace_picture_by_name(s6, "Grafik 4", st.session_state["micro_map_img"])
+            # title (Textfeld 2 on floor slides)
+            try:
+                title_sh = find_shape(ns, "Textfeld 2")
+                set_text_keep_style(title_sh, f"Grundriss – {i+1}")
+            except:
+                pass
 
-        # --- Page 7 flur + luft ---
-        if flur_upload is not None:
-            replace_picture_by_name(s7, "Grafik 4", flur_upload.read())
-        elif st.session_state.get("flur_img"):
-            replace_picture_by_name(s7, "Grafik 4", st.session_state["flur_img"])
+            # picture name differs (Grafik 8 or Grafik 9)
+            pic_name = None
+            for sh in ns.shapes:
+                if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
+                    pic_name = sh.name
+                    break
+            if pic_name:
+                replace_picture_by_name(ns, pic_name, f.read())
 
-        if luft_upload is not None:
-            replace_picture_by_name(s7, "Grafik 5", luft_upload.read())
-        elif st.session_state.get("luft_img"):
-            replace_picture_by_name(s7, "Grafik 5", st.session_state["luft_img"])
+    # last slide stays unchanged automatically
 
-        # --- Page 8 env images (5 pics) ---
-        # slide8 pictures are: Grafik 9, Grafik 10, Grafik 11, Grafik 17, Grafik 8
-        env_map = ["Grafik 9", "Grafik 10", "Grafik 11", "Grafik 17", "Grafik 8"]
-        env_imgs = st.session_state.get("env_imgs", [])
-        for name, up in zip(env_map, env_imgs):
-            if up is not None:
-                replace_picture_by_name(s8, name, up.read())
+    out = io.BytesIO()
+    prs.save(out)
+    out.seek(0)
+    return out.getvalue()
 
-        # --- Page 9 visualization images ---
-        vis_map = ["Grafik 12", "Grafik 11"]
-        vis_imgs = st.session_state.get("vis_imgs", [])
-        for name, up in zip(vis_map, vis_imgs):
-            if up is not None:
-                replace_picture_by_name(s9, name, up.read())
 
-        # --- Floorplan slides dynamic ---
-        # Template currently has 4 floorplan slides at indices 9..12 (slides 10..13),
-        # and last slide at index 13 must remain unchanged.
-        floor_imgs = st.session_state.get("floor_imgs_list", []) or []
-        raw_titles = (st.session_state.get("floor_titles_raw", "") or "").strip().splitlines()
-        titles = [t.strip() for t in raw_titles if t.strip()]
+# =========================
+# EXPORT
+# =========================
+st.divider()
+filename = st.text_input("Dateiname", value="Expose_export.pptx")
 
-        # Capture base floor slide BEFORE deleting (use slide 10 from template)
-        base_floor_slide = prs.slides[9]  # slide 10 (Grundriss - EG)
-
-        # Delete existing floor slides (slides 10-13) from end to start
-        # Indices 12,11,10,9
-        for idx in [12, 11, 10, 9]:
-            # remove by index each time on current prs
-            sldIdLst = prs.slides._sldIdLst
-            sldIdLst.remove(sldIdLst[idx])
-
-        # Insert new floor slides before last slide (which is now at end)
-        # We'll append and then move before last by xml order
-        last_slide = prs.slides[-1]
-
-        def insert_before_last(new_slide):
-            # move new_slide just before last_slide in sldIdLst
-            sldIdLst = prs.slides._sldIdLst
-            # last is at end
-            # new is currently at end as well; move it to end-1
-            sldId = sldIdLst[-1]
-            sldIdLst.remove(sldId)
-            sldIdLst.insert(len(sldIdLst)-1, sldId)
-
-        n = len(floor_imgs)
-        if n == 0:
-            # If no floorplans provided, we simply don't add any floorplan slide.
-            pass
-        else:
-            for i in range(n):
-                ns = duplicate_slide(prs, base_floor_slide)
-                insert_before_last(ns)
-
-                # set title
-                title_shape = None
-                # base title on template is a text shape with the title text; in template it's a textbox named "Textfeld 2"
-                # On floor slides it appears as "Textfeld 2" as well in many templates; we search by first text match fallback.
-                for sh in ns.shapes:
-                    if sh.has_text_frame and sh.text.strip():
-                        # pick the title box by matching "Grundriss"
-                        if "Grundriss" in sh.text:
-                            title_shape = sh
-                            break
-                if title_shape:
-                    t = titles[i] if i < len(titles) else f"Grundriss – {i+1}"
-                    set_text_keep_style(title_shape, t)
-
-                # replace picture: base has one picture named "Grafik 8" or similar
-                # find first picture on slide
-                pic_name = None
-                for sh in ns.shapes:
-                    if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
-                        pic_name = sh.name
-                        break
-                if pic_name:
-                    replace_picture_by_name(ns, pic_name, floor_imgs[i].read())
-
-        # Save
-        buf = io.BytesIO()
-        prs.save(buf)
-        buf.seek(0)
-        return buf.getvalue()
-
-    export_name = st.text_input("Dateiname", value="Expose_export.pptx")
-
-    if st.button("PPTX erstellen", type="primary", use_container_width=True):
-        try:
-            pptx_bytes = build_pptx_bytes()
-            st.success("Export fertig.")
-            st.download_button(
-                "Download PPTX",
-                data=pptx_bytes,
-                file_name=export_name,
-                mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                use_container_width=True,
-            )
-        except Exception as e:
-            st.error(f"Erstellung fehlgeschlagen: {e}")
+if st.button("PPTX erstellen", type="primary", use_container_width=True):
+    try:
+        pptx_bytes = build_pptx_bytes()
+        st.success("Export fertig.")
+        st.download_button(
+            "Download PPTX",
+            data=pptx_bytes,
+            file_name=filename,
+            mime="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+            use_container_width=True,
+        )
+    except Exception as e:
+        st.error(f"Erstellung fehlgeschlagen: {e}")
